@@ -9,6 +9,7 @@ import ravex.modules.client.Hud;
 import ravex.mcwrapper.MinecraftWrapper;
 import ravex.utility.render.ColorUtility;
 import ravex.utility.render.FontRenderUtility;
+import ravex.utility.render.KawaseBlur;
 import ravex.utility.render.Render2DUtility;
 import ravex.utility.render.animate.AnimationUtility;
 import ravex.gui.hudeditor.HudEditorScreen;
@@ -55,10 +56,21 @@ public class KeystrokesHud extends ravex.modules.Module {
 
     private void drawKey(GuiGraphics graphics, int x, int y, int w, int h, String label, float pressAmount) {
         float p = Math.max(0f, Math.min(1f, pressAmount));
-        int bg = ColorUtility.interpolate(this.idleColor, this.pressedColor, p);
+        int radius = Math.min(4, Math.min(w, h) / 2);
+        boolean blurred = Hud.isAcrylicBlurEnabled() && KawaseBlur.drawAcrylic(graphics, x, y, w, h, radius, 1.0f);
+        int effectiveIdle = this.idleColor;
+        if (blurred) {
+            int idleAlpha = (this.idleColor >>> 24) & 0xFF;
+            int scaledIdleAlpha = Math.max(46, Math.round(idleAlpha * 0.58f));
+            effectiveIdle = (scaledIdleAlpha << 24) | (this.idleColor & 0x00FFFFFF);
+        }
+        int bg = ColorUtility.interpolate(effectiveIdle, this.pressedColor, p);
         Render2DUtility.drawRound(graphics, x, y, w, h, 3, bg);
-        if (p < 0.99f) {
-            Render2DUtility.drawRoundBorder(graphics, x, y, w, h, 3, 1, 0x33FFFFFF);
+        Hud hudCfg = Modules.get(Hud.class);
+        if (hudCfg == null || hudCfg.outlines) {
+            int baseBorder = hudCfg != null ? hudCfg.outlineColor : 0x33FFFFFF;
+            int borderCol = ColorUtility.interpolate(baseBorder, 0x88FFFFFF, p * 0.6f);
+            Render2DUtility.drawRoundBorder(graphics, x, y, w, h, 3, 1, borderCol);
         }
         if (label != null && !label.isEmpty()) {
             int lw = FontRenderUtility.getStringWidth(label);

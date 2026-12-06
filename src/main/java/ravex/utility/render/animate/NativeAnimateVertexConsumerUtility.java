@@ -184,12 +184,26 @@ public class NativeAnimateVertexConsumerUtility implements VertexConsumer {
 
     @Override
     public void putBulkData(Pose pose, BakedQuad quad, float red, float green, float blue, float alpha, int combinedLight, int combinedOverlay) {
-        delegate.putBulkData(pose, quad, red, green, blue, alpha, combinedLight, combinedOverlay);
+        // Use uniform (0,0,0) coordinates matching SubmitNodeCollection.ravexShadedTint so
+        // MainHand (+X) and OffHand (-X) always match in color, pulse, and opacity.
+        int shaded = shade(0f, 0f, 0f, 0f, 1f, 0f, 0f, 0f);
+        delegate.putBulkData(pose, quad,
+            ((shaded >> 16) & 0xFF) / 255f,
+            ((shaded >> 8) & 0xFF) / 255f,
+            (shaded & 0xFF) / 255f,
+            ((shaded >>> 24) & 0xFF) / 255f,
+            combinedLight, combinedOverlay);
     }
 
     @Override
     public void putBulkData(Pose pose, BakedQuad quad, float[] brightness, float red, float green, float blue, float alpha, int[] lightmap, int combinedOverlay) {
-        delegate.putBulkData(pose, quad, brightness, red, green, blue, alpha, lightmap, combinedOverlay);
+        int shaded = shade(0f, 0f, 0f, 0f, 1f, 0f, 0f, 0f);
+        delegate.putBulkData(pose, quad, brightness,
+            ((shaded >> 16) & 0xFF) / 255f,
+            ((shaded >> 8) & 0xFF) / 255f,
+            (shaded & 0xFF) / 255f,
+            ((shaded >>> 24) & 0xFF) / 255f,
+            lightmap, combinedOverlay);
     }
 
     @Override

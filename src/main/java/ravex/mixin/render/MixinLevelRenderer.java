@@ -42,7 +42,6 @@ import ravex.modules.render.BlockOutline;
 import ravex.modules.render.Borders;
 import ravex.modules.render.BreadCrumbs;
 
-import ravex.modules.render.CityESP;
 import ravex.modules.render.Skeleton;
 import ravex.modules.render.ESP;
 import ravex.modules.render.Particles;
@@ -100,13 +99,25 @@ public class MixinLevelRenderer {
     private static boolean boInitialized = false;
     private static VoxelShape boShape = null;
 
-    private static double bordX = 0, bordZ = 0;
+    private static double bordX = 0, bordY = 0, bordZ = 0;
     private static float bordAlpha = 0.0f;
     private static boolean bordInitialized = false;
+    private static long bordLastNs = 0L;
 
     private static double sfX = 0, sfY = 0, sfZ = 0;
     private static float sfAlpha = 0.0f;
     private static boolean sfInitialized = false;
+
+    private static float srAnim = 0.0f;
+    private static final java.util.List<BlockPos> srLastBlocks = new java.util.ArrayList<>();
+    private static float trapAnim = 0.0f;
+    private static final java.util.List<BlockPos> trapLastBlocks = new java.util.ArrayList<>();
+    private static float selfTrapAnim = 0.0f;
+    private static final java.util.List<BlockPos> selfTrapLastBlocks = new java.util.ArrayList<>();
+    private static float basePlaceAnim = 0.0f;
+    private static BlockPos basePlaceLastPos = null;
+    private static float anchorAuraAnim = 0.0f;
+    private static BlockPos anchorAuraLastPos = null;
 
     @ModifyVariable(
         method = "renderLevel",
@@ -276,7 +287,17 @@ public class MixinLevelRenderer {
                     java.util.List<AABB> boxes = shape == null || shape.isEmpty()
                             ? java.util.List.of(new AABB(0.0, 0.0, 0.0, 1.0, 1.0, 1.0))
                             : shape.toAabbs();
-                    if (outlineMode.equals("Thin")) {
+                    if (boMod.shader) {
+                        modelViewMatrix.translate(bx, by, bz, REUSABLE_MATRIX);
+                        for (AABB box : boxes) {
+                            Render3DUtility.batchBlockOutlineShader(
+                                    REUSABLE_MATRIX,
+                                    (float) box.minX, (float) box.minY, (float) box.minZ,
+                                    (float) box.maxX, (float) box.maxY, (float) box.maxZ,
+                                    r, g, b, a,
+                                    thickness, filled);
+                        }
+                    } else if (outlineMode.equals("Thin")) {
                         modelViewMatrix.translate(bx, by, bz, REUSABLE_MATRIX);
                         if (boxes.size() == 1 && isFullCube(boxes.get(0))) {
                             if (filled) {
@@ -361,7 +382,12 @@ public class MixinLevelRenderer {
 
 
         AirPlace ap = Modules.get(AirPlace.class);
-        if (Modules.enabled(AirPlace.class) && ap.render && ap.currentTarget != null) {
+        boolean apActive = Modules.enabled(AirPlace.class) && ap != null && ap.render && ap.currentTarget != null;
+        if (apActive) {
+            int hc = ap.highlightColor;
+            ravex.modules.player.AirPlace.renderR = ((hc >> 16) & 0xFF) / 255.0f;
+            ravex.modules.player.AirPlace.renderG = ((hc >> 8) & 0xFF) / 255.0f;
+            ravex.modules.player.AirPlace.renderB = (hc & 0xFF) / 255.0f;
             double tx = ap.currentTarget.getX();
             double ty = ap.currentTarget.getY();
             double tz = ap.currentTarget.getZ();
@@ -380,13 +406,20 @@ public class MixinLevelRenderer {
                 apX = tx; apY = ty; apZ = tz;
                 apAlpha = 1.0f;
                 apSize = 1.0;
+                apInitialized = true;
             }
             ravex.modules.player.AirPlace.highlightPos = new Vec3(apX, apY, apZ);
             ravex.modules.player.AirPlace.renderAlpha = apAlpha;
             ravex.modules.player.AirPlace.renderSize = apSize;
         } else {
-            apAlpha += (0.0f - apAlpha) * factor;
-            apSize += (0.0 - apSize) * factor;
+            boolean apAnimateOut = ap != null && ap.animate;
+            if (apAnimateOut && apInitialized) {
+                apAlpha += (0.0f - apAlpha) * factor * 0.75f;
+                apSize += (0.35 - apSize) * factor * 0.75f;
+            } else {
+                apAlpha = 0.0f;
+                apSize = 0.0;
+            }
             if (apAlpha < 0.01f) {
                 apAlpha = 0.0f;
                 apSize = 0.0;
@@ -399,7 +432,7 @@ public class MixinLevelRenderer {
             ravex.modules.player.AirPlace.renderSize = apSize;
         }
 
-        if (Modules.enabled(AirPlace.class)) {
+        if (ravex.modules.player.AirPlace.renderAlpha > 0.01f && ravex.modules.player.AirPlace.highlightPos != null) {
             renderBlockHighlight(
                 ravex.modules.player.AirPlace.highlightPos,
                 ravex.modules.player.AirPlace.renderAlpha,
@@ -428,30 +461,36 @@ public class MixinLevelRenderer {
             }
             sfAlpha += (1.0f - sfAlpha) * factor;
         } else {
-            sfAlpha += (0.0f - sfAlpha) * factor;
+            sfAlpha += (0.0f - sfAlpha) * factor * 0.75f;
             if (sfAlpha < 0.01f) {
                 sfAlpha = 0.0f;
                 sfInitialized = false;
             }
         }
-        if (Modules.enabled(SourceFiller.class) && sf != null && sf.render && sfAlpha > 0.001f) {
+        if (sf != null && sf.render && sfAlpha > 0.01f && sfInitialized) {
             int sfc = sf.color;
-            renderBlockHighlight(new Vec3(sfX, sfY, sfZ), sfAlpha, 1.002,
+            float sfEase = sfAlpha * sfAlpha * (3.0f - 2.0f * sfAlpha);
+            renderBlockHighlight(new Vec3(sfX, sfY, sfZ), sfEase, 0.55 + 0.452 * sfEase,
                     ((sfc >> 16) & 0xFF) / 255.0f, ((sfc >> 8) & 0xFF) / 255.0f, (sfc & 0xFF) / 255.0f,
                     camPos, modelViewMatrix);
         }
 
 
         Scaffold sc = Modules.get(Scaffold.class);
-        boolean scActive = Modules.enabled(Scaffold.class) && sc.render;
+        boolean scActive = Modules.enabled(Scaffold.class) && sc != null && sc.render;
         var scPos = scActive ? sc.getCurrentPos() : null;
         if (scPos != null) {
+            int hc = sc.highlightColor;
+            ravex.modules.world.Scaffold.renderR = ((hc >> 16) & 0xFF) / 255.0f;
+            ravex.modules.world.Scaffold.renderG = ((hc >> 8) & 0xFF) / 255.0f;
+            ravex.modules.world.Scaffold.renderB = (hc & 0xFF) / 255.0f;
             double tx = scPos.getX();
             double ty = scPos.getY();
             double tz = scPos.getZ();
             if (sc.animate) {
                 if (!scInitialized) {
                     scX = tx; scY = ty; scZ = tz;
+                    scSize = 0.35;
                     scInitialized = true;
                 } else {
                     scX += (tx - scX) * slideFactor;
@@ -464,13 +503,20 @@ public class MixinLevelRenderer {
                 scX = tx; scY = ty; scZ = tz;
                 scAlpha = 1.0f;
                 scSize = 1.0;
+                scInitialized = true;
             }
             ravex.modules.world.Scaffold.highlightPos = new Vec3(scX, scY, scZ);
             ravex.modules.world.Scaffold.renderAlpha = scAlpha;
             ravex.modules.world.Scaffold.renderSize = scSize;
         } else {
-            scAlpha += (0.0f - scAlpha) * factor * 0.5f;
-            scSize += (0.0 - scSize) * factor * 0.5f;
+            boolean scAnimateOut = sc != null && sc.animate;
+            if (scAnimateOut && scInitialized) {
+                scAlpha += (0.0f - scAlpha) * factor * 0.72f;
+                scSize += (0.35 - scSize) * factor * 0.72f;
+            } else {
+                scAlpha = 0.0f;
+                scSize = 0.0;
+            }
             if (scAlpha < 0.01f) {
                 scAlpha = 0.0f;
                 scSize = 0.0;
@@ -483,7 +529,7 @@ public class MixinLevelRenderer {
             ravex.modules.world.Scaffold.renderSize = scSize;
         }
 
-        if (Modules.enabled(Scaffold.class)) {
+        if (ravex.modules.world.Scaffold.renderAlpha > 0.01f && ravex.modules.world.Scaffold.highlightPos != null) {
             renderScaffoldHighlight(
                 ravex.modules.world.Scaffold.highlightPos,
                 ravex.modules.world.Scaffold.renderAlpha,
@@ -563,156 +609,228 @@ public class MixinLevelRenderer {
             }
         }
 
-        if (Modules.enabled(Surround.class)) {
-            synchronized (Surround.surroundBlocks) {
-                for (BlockPos pos : Surround.surroundBlocks) {
+        {
+            Surround srMod = Modules.get(Surround.class);
+            boolean srActive = Modules.enabled(Surround.class) && srMod != null && srMod.render;
+            boolean srHasBlocks = false;
+            if (srActive) {
+                int c = srMod.color;
+                Surround.renderR = ((c >> 16) & 0xFF) / 255.0f;
+                Surround.renderG = ((c >> 8) & 0xFF) / 255.0f;
+                Surround.renderB = (c & 0xFF) / 255.0f;
+                synchronized (Surround.surroundBlocks) {
+                    if (!Surround.surroundBlocks.isEmpty()) {
+                        srLastBlocks.clear();
+                        srLastBlocks.addAll(Surround.surroundBlocks);
+                        srHasBlocks = true;
+                    }
+                }
+            }
+            boolean srHold = srMod != null && srMod.render && !srLastBlocks.isEmpty() && (now - Surround.lastPlacedMs) < 280L;
+            boolean srVisible = (srActive && srHasBlocks) || srHold;
+            boolean srAnimate = srMod == null || srMod.animate;
+            if (srAnimate) {
+                float targetSr = srVisible ? 1.0f : 0.0f;
+                float srStep = srVisible ? factor : factor * 0.62f;
+                srAnim += (targetSr - srAnim) * srStep;
+                if (Math.abs(targetSr - srAnim) < 0.006f) srAnim = targetSr;
+            } else {
+                srAnim = srVisible ? 1.0f : 0.0f;
+            }
+            if (srAnim <= 0.005f) {
+                srAnim = 0.0f;
+                srLastBlocks.clear();
+            } else if (!srLastBlocks.isEmpty()) {
+                float eased = srAnim * srAnim * (3.0f - 2.0f * srAnim);
+                float a = eased * 0.90f;
+                double s = srAnimate ? (0.38 + 0.624 * eased) : 1.004;
+                float pulse = 0.72f + 0.28f * (float) Math.sin(now * 0.004);
+                for (BlockPos pos : srLastBlocks) {
                     if (pos == null) continue;
-                    Vec3 blockPos = Vec3.atBottomCenterOf(pos);
-
                     float dx = (float)(pos.getX() - camPos.x);
                     float dy = (float)(pos.getY() - camPos.y);
                     float dz = (float)(pos.getZ() - camPos.z);
                     try {
                         modelViewMatrix.translate(dx, dy, dz, REUSABLE_MATRIX);
-
-                        float a = Surround.renderAlpha * 0.85f;
-                        float s = (float)Surround.renderSize;
-
                         Render3DUtility.batchFilledBox(REUSABLE_MATRIX, s,
-                            Surround.renderR, Surround.renderG, Surround.renderB, a * 0.25f);
+                            Surround.renderR, Surround.renderG, Surround.renderB, a * 0.18f, true);
                         Render3DUtility.batchWireframe(REUSABLE_MATRIX, s,
-                            Surround.renderR, Surround.renderG, Surround.renderB, a * 0.95f);
-                        Render3DUtility.batchWireframe(REUSABLE_MATRIX, s * 1.03,
-                            Surround.renderR, Surround.renderG, Surround.renderB, a * 0.3f);
+                            Surround.renderR, Surround.renderG, Surround.renderB, a * 0.95f, 1.5f, true);
+                        Render3DUtility.batchWireframe(REUSABLE_MATRIX, s * 1.035,
+                            Surround.renderR, Surround.renderG, Surround.renderB, a * 0.35f * pulse, 1.0f, true);
                     } catch (Exception ignored) {}
                 }
             }
         }
 
 
-        Trap trap = Modules.get(Trap.class);
-        if (Modules.enabled(Trap.class) && trap.render) {
-            synchronized (ravex.modules.combat.Trap.trapBlocks) {
-                for (BlockPos pos : ravex.modules.combat.Trap.trapBlocks) {
+        {
+            Trap trap = Modules.get(Trap.class);
+            boolean trapActive = Modules.enabled(Trap.class) && trap != null && trap.render;
+            boolean trapHasBlocks = false;
+            if (trapActive) {
+                synchronized (ravex.modules.combat.Trap.trapBlocks) {
+                    if (!ravex.modules.combat.Trap.trapBlocks.isEmpty()) {
+                        trapLastBlocks.clear();
+                        trapLastBlocks.addAll(ravex.modules.combat.Trap.trapBlocks);
+                        trapHasBlocks = true;
+                    }
+                }
+            }
+            float trapTarget = (trapActive && trapHasBlocks) ? 1.0f : 0.0f;
+            trapAnim += (trapTarget - trapAnim) * ((trapActive && trapHasBlocks) ? factor : factor * 0.65f);
+            if (Math.abs(trapTarget - trapAnim) < 0.006f) trapAnim = trapTarget;
+            if (trapAnim <= 0.005f) {
+                trapAnim = 0.0f;
+                trapLastBlocks.clear();
+            } else if (trap != null && !trapLastBlocks.isEmpty()) {
+                float eased = trapAnim * trapAnim * (3.0f - 2.0f * trapAnim);
+                int c = trap.color;
+                float r = ((c >> 16) & 0xFF) / 255.0f;
+                float g = ((c >> 8) & 0xFF) / 255.0f;
+                float b = (c & 0xFF) / 255.0f;
+                float a = 0.45f * eased;
+                double size = 0.45 + 0.554 * eased;
+                for (BlockPos pos : trapLastBlocks) {
                     if (pos == null) continue;
-                    float tx = (float)(pos.getX() - camPos.x);
-                    float ty = (float)(pos.getY() - camPos.y);
-                    float tz = (float)(pos.getZ() - camPos.z);
-
                     try {
-                        modelViewMatrix.translate(tx, ty, tz, REUSABLE_MATRIX);
-
-                        int c = trap.color;
-                        float r = ((c >> 16) & 0xFF) / 255.0f;
-                        float g = ((c >> 8) & 0xFF) / 255.0f;
-                        float b = (c & 0xFF) / 255.0f;
-                        float a = 0.35f;
-
-                        double size = 1.002;
-                        Render3DUtility.batchFilledBox(REUSABLE_MATRIX, size, r, g, b, a * 0.25f);
-                        Render3DUtility.batchWireframe(REUSABLE_MATRIX, size, r, g, b, a * 0.95f);
-                        Render3DUtility.batchWireframe(REUSABLE_MATRIX, size * 1.03, r, g, b, a * 0.2f);
+                        modelViewMatrix.translate((float)(pos.getX() - camPos.x), (float)(pos.getY() - camPos.y), (float)(pos.getZ() - camPos.z), REUSABLE_MATRIX);
+                        Render3DUtility.batchFilledBox(REUSABLE_MATRIX, size, r, g, b, a * 0.25f, true);
+                        Render3DUtility.batchWireframe(REUSABLE_MATRIX, size, r, g, b, a * 0.95f, 1.4f, true);
+                        Render3DUtility.batchWireframe(REUSABLE_MATRIX, size * 1.03, r, g, b, a * 0.25f, 1.0f, true);
                     } catch (Exception ignored) {}
                 }
             }
         }
 
 
-        SelfTrap selfTrap = Modules.get(SelfTrap.class);
-        if (Modules.enabled(SelfTrap.class) && selfTrap.render) {
-            for (BlockPos pos : ravex.modules.combat.SelfTrap.getSelfTrapBlocks()) {
-                if (pos == null) continue;
-                float sx = (float)(pos.getX() - camPos.x);
-                float sy = (float)(pos.getY() - camPos.y);
-                float sz = (float)(pos.getZ() - camPos.z);
-
-                try {
-                    modelViewMatrix.translate(sx, sy, sz, REUSABLE_MATRIX);
-
-                    int c = selfTrap.color;
-                    float r = ((c >> 16) & 0xFF) / 255.0f;
-                    float g = ((c >> 8) & 0xFF) / 255.0f;
-                    float b = (c & 0xFF) / 255.0f;
-                    float a = ((c >> 24) & 0xFF) / 255.0f;
-
-                    double size = 1.002;
-                    Render3DUtility.batchFilledBox(REUSABLE_MATRIX, size, r, g, b, a * 0.25f);
-                    Render3DUtility.batchWireframe(REUSABLE_MATRIX, size, r, g, b, a * 0.95f);
-                } catch (Exception ignored) {}
+        {
+            SelfTrap selfTrap = Modules.get(SelfTrap.class);
+            boolean stActive = Modules.enabled(SelfTrap.class) && selfTrap != null && selfTrap.render;
+            boolean stHasBlocks = false;
+            if (stActive) {
+                var blocks = ravex.modules.combat.SelfTrap.getSelfTrapBlocks();
+                if (!blocks.isEmpty()) {
+                    selfTrapLastBlocks.clear();
+                    selfTrapLastBlocks.addAll(blocks);
+                    stHasBlocks = true;
+                }
+            }
+            float stTarget = (stActive && stHasBlocks) ? 1.0f : 0.0f;
+            selfTrapAnim += (stTarget - selfTrapAnim) * ((stActive && stHasBlocks) ? factor : factor * 0.65f);
+            if (Math.abs(stTarget - selfTrapAnim) < 0.006f) selfTrapAnim = stTarget;
+            if (selfTrapAnim <= 0.005f) {
+                selfTrapAnim = 0.0f;
+                selfTrapLastBlocks.clear();
+            } else if (selfTrap != null && !selfTrapLastBlocks.isEmpty()) {
+                float eased = selfTrapAnim * selfTrapAnim * (3.0f - 2.0f * selfTrapAnim);
+                int c = selfTrap.color;
+                float r = ((c >> 16) & 0xFF) / 255.0f;
+                float g = ((c >> 8) & 0xFF) / 255.0f;
+                float b = (c & 0xFF) / 255.0f;
+                float a = (((c >> 24) & 0xFF) / 255.0f) * eased;
+                double size = 0.45 + 0.554 * eased;
+                for (BlockPos pos : selfTrapLastBlocks) {
+                    if (pos == null) continue;
+                    try {
+                        modelViewMatrix.translate((float)(pos.getX() - camPos.x), (float)(pos.getY() - camPos.y), (float)(pos.getZ() - camPos.z), REUSABLE_MATRIX);
+                        Render3DUtility.batchFilledBox(REUSABLE_MATRIX, size, r, g, b, a * 0.25f, true);
+                        Render3DUtility.batchWireframe(REUSABLE_MATRIX, size, r, g, b, a * 0.95f, 1.4f, true);
+                    } catch (Exception ignored) {}
+                }
             }
         }
 
 
-        BasePlace basePlace = Modules.get(BasePlace.class);
-        if (Modules.enabled(BasePlace.class) && basePlace.render) {
-            int c = basePlace.color;
-            float r = ((c >> 16) & 0xFF) / 255.0f;
-            float g = ((c >> 8) & 0xFF) / 255.0f;
-            float b = (c & 0xFF) / 255.0f;
-            float a = ((c >> 24) & 0xFF) / 255.0f;
-            if (a <= 0.01f) a = 0.5f;
-
-            BlockPos pos = ravex.modules.combat.BasePlace.getSimulatedPlacementBlock();
-            if (pos != null) {
-                try {
-                    modelViewMatrix.translate(
-                        (float)(pos.getX() - camPos.x),
-                        (float)(pos.getY() - camPos.y),
-                        (float)(pos.getZ() - camPos.z),
-                        REUSABLE_MATRIX
-                    );
-
-                    double size = 1.002;
-                    Render3DUtility.batchFilledBox(REUSABLE_MATRIX, size, r, g, b, a * 0.25f);
-                    Render3DUtility.batchWireframe(REUSABLE_MATRIX, size, r, g, b, a * 0.95f);
-                    Render3DUtility.batchWireframe(REUSABLE_MATRIX, size * 1.03, r, g, b, a * 0.2f);
-                } catch (Exception ignored) {}
+        {
+            BasePlace basePlace = Modules.get(BasePlace.class);
+            boolean bpActive = Modules.enabled(BasePlace.class) && basePlace != null && basePlace.render;
+            BlockPos bpPos = bpActive ? ravex.modules.combat.BasePlace.getSimulatedPlacementBlock() : null;
+            if (bpPos != null) basePlaceLastPos = bpPos;
+            float bpTarget = bpPos != null ? 1.0f : 0.0f;
+            basePlaceAnim += (bpTarget - basePlaceAnim) * (bpPos != null ? factor : factor * 0.65f);
+            if (Math.abs(bpTarget - basePlaceAnim) < 0.006f) basePlaceAnim = bpTarget;
+            if (basePlaceAnim <= 0.005f) {
+                basePlaceAnim = 0.0f;
+                basePlaceLastPos = null;
             }
-
-            for (java.util.Map.Entry<BlockPos, Long> entry : ravex.modules.combat.BasePlace.getRecentPlacedBlocks().entrySet()) {
-                BlockPos placedPos = entry.getKey();
-                if (placedPos == null || placedPos.equals(pos)) continue;
-                long elapsed = now - entry.getValue();
-                if (elapsed > 1500) continue;
-                float fade = 1.0f - (elapsed / 1500.0f);
-                try {
-                    modelViewMatrix.translate(
-                        (float)(placedPos.getX() - camPos.x),
-                        (float)(placedPos.getY() - camPos.y),
-                        (float)(placedPos.getZ() - camPos.z),
-                        REUSABLE_MATRIX
-                    );
-
-                    double size = 1.002;
-                    Render3DUtility.batchFilledBox(REUSABLE_MATRIX, size, r, g, b, a * 0.25f * fade);
-                    Render3DUtility.batchWireframe(REUSABLE_MATRIX, size, r, g, b, a * 0.95f * fade);
-                } catch (Exception ignored) {}
-            }
-        }
-
-
-        AnchorAura anchorAura = Modules.get(AnchorAura.class);
-        if (Modules.enabled(AnchorAura.class) && anchorAura.render && ravex.modules.combat.AnchorAura.simulatedPlacementBlock != null) {
-            BlockPos pos = ravex.modules.combat.AnchorAura.simulatedPlacementBlock;
-            try {
-                modelViewMatrix.translate(
-                    (float)(pos.getX() - camPos.x),
-                    (float)(pos.getY() - camPos.y),
-                    (float)(pos.getZ() - camPos.z),
-                    REUSABLE_MATRIX
-                );
-
-                int c = anchorAura.color;
+            if (basePlace != null && basePlace.render) {
+                int c = basePlace.color;
                 float r = ((c >> 16) & 0xFF) / 255.0f;
                 float g = ((c >> 8) & 0xFF) / 255.0f;
                 float b = (c & 0xFF) / 255.0f;
                 float a = ((c >> 24) & 0xFF) / 255.0f;
+                if (a <= 0.01f) a = 0.5f;
 
-                double size = 1.002;
-                Render3DUtility.batchFilledBox(REUSABLE_MATRIX, size, r, g, b, a * 0.25f);
-                Render3DUtility.batchWireframe(REUSABLE_MATRIX, size, r, g, b, a * 0.95f);
-                Render3DUtility.batchWireframe(REUSABLE_MATRIX, size * 1.03, r, g, b, a * 0.2f);
-            } catch (Exception ignored) {}
+                if (basePlaceAnim > 0.005f && basePlaceLastPos != null) {
+                    float eased = basePlaceAnim * basePlaceAnim * (3.0f - 2.0f * basePlaceAnim);
+                    double size = 0.45 + 0.554 * eased;
+                    try {
+                        modelViewMatrix.translate(
+                            (float)(basePlaceLastPos.getX() - camPos.x),
+                            (float)(basePlaceLastPos.getY() - camPos.y),
+                            (float)(basePlaceLastPos.getZ() - camPos.z),
+                            REUSABLE_MATRIX
+                        );
+                        Render3DUtility.batchFilledBox(REUSABLE_MATRIX, size, r, g, b, a * 0.25f * eased, true);
+                        Render3DUtility.batchWireframe(REUSABLE_MATRIX, size, r, g, b, a * 0.95f * eased, 1.4f, true);
+                        Render3DUtility.batchWireframe(REUSABLE_MATRIX, size * 1.03, r, g, b, a * 0.25f * eased, 1.0f, true);
+                    } catch (Exception ignored) {}
+                }
+
+                for (java.util.Map.Entry<BlockPos, Long> entry : ravex.modules.combat.BasePlace.getRecentPlacedBlocks().entrySet()) {
+                    BlockPos placedPos = entry.getKey();
+                    if (placedPos == null || placedPos.equals(basePlaceLastPos)) continue;
+                    long elapsed = now - entry.getValue();
+                    if (elapsed > 1500) continue;
+                    float fade = 1.0f - (elapsed / 1500.0f);
+                    try {
+                        modelViewMatrix.translate(
+                            (float)(placedPos.getX() - camPos.x),
+                            (float)(placedPos.getY() - camPos.y),
+                            (float)(placedPos.getZ() - camPos.z),
+                            REUSABLE_MATRIX
+                        );
+                        double size = 1.002;
+                        Render3DUtility.batchFilledBox(REUSABLE_MATRIX, size, r, g, b, a * 0.25f * fade, true);
+                        Render3DUtility.batchWireframe(REUSABLE_MATRIX, size, r, g, b, a * 0.95f * fade, 1.2f, true);
+                    } catch (Exception ignored) {}
+                }
+            }
+        }
+
+
+        {
+            AnchorAura anchorAura = Modules.get(AnchorAura.class);
+            boolean aaActive = Modules.enabled(AnchorAura.class) && anchorAura != null && anchorAura.render;
+            BlockPos aaPos = aaActive ? ravex.modules.combat.AnchorAura.simulatedPlacementBlock : null;
+            if (aaPos != null) anchorAuraLastPos = aaPos;
+            float aaTarget = aaPos != null ? 1.0f : 0.0f;
+            anchorAuraAnim += (aaTarget - anchorAuraAnim) * (aaPos != null ? factor : factor * 0.65f);
+            if (Math.abs(aaTarget - anchorAuraAnim) < 0.006f) anchorAuraAnim = aaTarget;
+            if (anchorAuraAnim <= 0.005f) {
+                anchorAuraAnim = 0.0f;
+                anchorAuraLastPos = null;
+            } else if (anchorAura != null && anchorAuraLastPos != null) {
+                float eased = anchorAuraAnim * anchorAuraAnim * (3.0f - 2.0f * anchorAuraAnim);
+                try {
+                    modelViewMatrix.translate(
+                        (float)(anchorAuraLastPos.getX() - camPos.x),
+                        (float)(anchorAuraLastPos.getY() - camPos.y),
+                        (float)(anchorAuraLastPos.getZ() - camPos.z),
+                        REUSABLE_MATRIX
+                    );
+                    int c = anchorAura.color;
+                    float r = ((c >> 16) & 0xFF) / 255.0f;
+                    float g = ((c >> 8) & 0xFF) / 255.0f;
+                    float b = (c & 0xFF) / 255.0f;
+                    float a = (((c >> 24) & 0xFF) / 255.0f) * eased;
+                    double size = 0.45 + 0.554 * eased;
+                    Render3DUtility.batchFilledBox(REUSABLE_MATRIX, size, r, g, b, a * 0.25f, true);
+                    Render3DUtility.batchWireframe(REUSABLE_MATRIX, size, r, g, b, a * 0.95f, 1.4f, true);
+                    Render3DUtility.batchWireframe(REUSABLE_MATRIX, size * 1.03, r, g, b, a * 0.25f, 1.0f, true);
+                } catch (Exception ignored) {}
+            }
         }
 
         if (Modules.enabled(NewChunks.class)) {
@@ -1136,25 +1254,40 @@ public class MixinLevelRenderer {
                 float cg = ((cc >> 8) & 0xFF) / 255.0f;
                 float cb = (cc & 0xFF) / 255.0f;
                 float ca = ((cc >> 24) & 0xFF) / 255.0f;
-                int targetBx = mc.player.chunkPosition().x << 4;
-                int targetBz = mc.player.chunkPosition().z << 4;
+                long nowNs = System.nanoTime();
+                double dtSec = bordLastNs == 0L ? (1.0 / 60.0) : Math.min(0.05, Math.max(0.0, (nowNs - bordLastNs) / 1_000_000_000.0));
+                bordLastNs = nowNs;
+                double smoothXZ = 1.0 - Math.exp(-dtSec * 11.0);
+                double smoothY = 1.0 - Math.exp(-dtSec * 16.0);
+                float smoothAlpha = (float) (1.0 - Math.exp(-dtSec * 10.0));
+
+                Vec3 playerInterp = mc.player.getPosition(partialTick);
+                int targetBx = ((int) Math.floor(playerInterp.x)) >> 4 << 4;
+                int targetBz = ((int) Math.floor(playerInterp.z)) >> 4 << 4;
+                double targetY = playerInterp.y;
                 if (!bordInitialized) {
                     bordX = targetBx;
+                    bordY = targetY;
                     bordZ = targetBz;
                     bordInitialized = true;
                 } else {
-                    bordX += (targetBx - bordX) * slideFactor;
-                    bordZ += (targetBz - bordZ) * slideFactor;
-                    if (Math.abs(targetBx - bordX) < 0.01) bordX = targetBx;
-                    if (Math.abs(targetBz - bordZ) < 0.01) bordZ = targetBz;
+                    bordX += (targetBx - bordX) * smoothXZ;
+                    bordZ += (targetBz - bordZ) * smoothXZ;
+                    bordY += (targetY - bordY) * smoothY;
+                    if (Math.abs(targetBx - bordX) < 0.002) bordX = targetBx;
+                    if (Math.abs(targetBz - bordZ) < 0.002) bordZ = targetBz;
+                    if (Math.abs(targetY - bordY) < 0.001) bordY = targetY;
                 }
-                bordAlpha += (1.0f - bordAlpha) * factor;
-                float feetY = (float) mc.player.position().y;
+                bordAlpha += (1.0f - bordAlpha) * smoothAlpha;
                 try {
-                    renderCurrentChunkHighlight(modelViewMatrix, (int) Math.round(bordX), (int) Math.round(bordZ),
-                            feetY, cr, cg, cb, ca * bordAlpha, camPos, lw * 0.04f);
+                    renderCurrentChunkHighlight(modelViewMatrix, bordX, bordZ,
+                            (float) bordY, cr, cg, cb, ca * bordAlpha, camPos, lw * 0.04f);
                 } catch (Exception ignored) {}
             }
+        } else {
+            bordInitialized = false;
+            bordAlpha = 0.0f;
+            bordLastNs = 0L;
         }
 
 
@@ -1233,31 +1366,6 @@ public class MixinLevelRenderer {
                     if (vf) Render3DUtility.batchFilledBox(REUSABLE_MATRIX, 1.002, vr, vg, vb, va * 0.35f, true);
                     if (vw) Render3DUtility.batchWireframe(REUSABLE_MATRIX, 1.002, vr, vg, vb, va * 0.8f, 1.5f, true);
                 } catch (Exception ignored) {}
-            }
-        }
-
-
-        if (Modules.enabled(CityESP.class)) {
-            BlockPos cp = Modules.get(CityESP.class).getCityBlock();
-            if (cp != null) {
-                double dist = Math.sqrt(mc.player.distanceToSqr(cp.getX() + 0.5, cp.getY() + 0.5, cp.getZ() + 0.5));
-                if (dist <= Modules.get(CityESP.class).renderRange) {
-                    try {
-                        modelViewMatrix.translate((float)(cp.getX() - camPos.x), (float)(cp.getY() - camPos.y), (float)(cp.getZ() - camPos.z), REUSABLE_MATRIX);
-                        int fc = Modules.get(CityESP.class).fillColor;
-                        float fr = ((fc >> 16) & 0xFF) / 255.0f;
-                        float fg = ((fc >> 8) & 0xFF) / 255.0f;
-                        float fb = (fc & 0xFF) / 255.0f;
-                        float fa = ((fc >> 24) & 0xFF) / 255.0f;
-                        int lc = Modules.get(CityESP.class).lineColor;
-                        float lr = ((lc >> 16) & 0xFF) / 255.0f;
-                        float lg = ((lc >> 8) & 0xFF) / 255.0f;
-                        float lb = (lc & 0xFF) / 255.0f;
-                        float la = ((lc >> 24) & 0xFF) / 255.0f;
-                        if (Modules.get(CityESP.class).filled) Render3DUtility.batchFilledBox(REUSABLE_MATRIX, 1.002, fr, fg, fb, fa);
-                        if (Modules.get(CityESP.class).wireframe) Render3DUtility.batchWireframe(REUSABLE_MATRIX, 1.002, lr, lg, lb, la);
-                    } catch (Exception ignored) {}
-                }
             }
         }
 
@@ -1456,13 +1564,13 @@ public class MixinLevelRenderer {
 
         if (Modules.enabled(KillAura.class) && Modules.get(KillAura.class).targetEsp) {
             try {
-                Modules.get(KillAura.class).render(modelViewMatrix, camera, mc.getDeltaTracker().getGameTimeDeltaTicks());
+                Modules.get(KillAura.class).render(modelViewMatrix, camera, mc.getDeltaTracker().getGameTimeDeltaPartialTick(false));
             } catch (Exception ignored) {}
         }
 
         if (Modules.enabled(AutoCrystal.class) && Modules.get(AutoCrystal.class).targetEsp) {
             try {
-                Modules.get(AutoCrystal.class).render(modelViewMatrix, camera, mc.getDeltaTracker().getGameTimeDeltaTicks());
+                Modules.get(AutoCrystal.class).render(modelViewMatrix, camera, mc.getDeltaTracker().getGameTimeDeltaPartialTick(false));
             } catch (Exception ignored) {}
         }
 
@@ -1553,14 +1661,12 @@ public class MixinLevelRenderer {
         }
     }
 
-    private void renderCurrentChunkHighlight(Matrix4f modelViewMatrix, int bx, int bz, float feetY, float r, float g, float b, float a, Vec3 camPos, float th) {
-        float cx = (float)camPos.x;
-        float cy = (float)camPos.y;
-        float cz = (float)camPos.z;
-        float x0 = bx - cx;
-        float x1 = bx + 16 - cx;
-        float z0 = bz - cz;
-        float z1 = bz + 16 - cz;
+    private void renderCurrentChunkHighlight(Matrix4f modelViewMatrix, double bx, double bz, float feetY, float r, float g, float b, float a, Vec3 camPos, float th) {
+        float x0 = (float) (bx - camPos.x);
+        float x1 = (float) (bx + 16.0 - camPos.x);
+        float z0 = (float) (bz - camPos.z);
+        float z1 = (float) (bz + 16.0 - camPos.z);
+        float cy = (float) camPos.y;
         float yb = feetY - cy + 0.02f;
         float yt = yb + 6f;
         float vertA = Math.min(1f, a * 1.6f);

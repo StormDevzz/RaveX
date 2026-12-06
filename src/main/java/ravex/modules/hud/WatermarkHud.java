@@ -40,7 +40,6 @@ public class WatermarkHud extends ravex.modules.Module {
 
     private static final int VERSION_BLUE = 0xFF2D6CFF;
     private static final int VERSION_WHITE = 0xFFFFFFFF;
-    private static final long VERSION_SHIMMER_MS = 2400L;
 
     private static String cachedVersion;
     private static String[] cachedVersionChars;
@@ -104,21 +103,37 @@ public class WatermarkHud extends ravex.modules.Module {
         cachedVersionWidths = widths;
     }
 
-    // only the text itself shimmers between blue and white, no halo and no shadow copies
+    // smooth version sheen: a wide highlight glides back and forth, glyphs drift sub-pixel
     private static void drawVersionShimmer(GuiGraphics graphics, String ver, int x, int y, float reveal) {
         if (ver.isEmpty() || reveal <= 0f) return;
         ensureVersionCache(ver);
 
-        long now = System.currentTimeMillis();
-        float cycle = (now % VERSION_SHIMMER_MS) / (float) VERSION_SHIMMER_MS;
+        double t = (System.nanoTime() % 6_000_000_000L) / 1_000_000_000.0;
+        float total = Math.max(1f, cachedVersionWidth);
+        // ping pong sweep, so the highlight never jumps at the end of the string
+        float sweep = 0.5f + 0.5f * (float) Math.sin(t * 0.85);
+        float breathe = 0.30f + 0.08f * (float) Math.sin(t * 1.15);
         int alpha = (int) (255 * reveal);
-        int cx = x;
+
+        float fx = x;
         for (int i = 0; i < cachedVersionChars.length; i++) {
-            float shimmer = 0.5f + 0.5f * (float) Math.sin((cycle + i * 0.12f) * (float) (Math.PI * 2));
-            int color = ColorUtility.interpolate(VERSION_BLUE, VERSION_WHITE, shimmer);
-            HudRendererUtility.drawText(graphics, cachedVersionChars[i], cx, y,
+            float center = (fx - x + cachedVersionWidths[i] * 0.5f) / total;
+            float d = (center - sweep) / 0.34f;
+            float glow = (float) Math.exp(-d * d);
+            float halo = (float) Math.exp(-d * d * 0.18f);
+            float mix = Math.min(1f, breathe + 0.52f * glow + 0.18f * halo);
+            int color = ColorUtility.interpolate(VERSION_BLUE, VERSION_WHITE, mix);
+
+            // fractional vertical drift keeps the motion smooth instead of stepping by pixels
+            float yOff = (float) Math.sin(t * 1.9 + i * 0.55) * 0.7f;
+            var pose = graphics.pose();
+            pose.pushMatrix();
+            pose.translate(0f, yOff);
+            HudRendererUtility.drawText(graphics, cachedVersionChars[i], Math.round(fx), y,
                 ColorUtility.withAlpha(color, alpha), false);
-            cx += cachedVersionWidths[i];
+            pose.popMatrix();
+
+            fx += cachedVersionWidths[i];
         }
     }
 

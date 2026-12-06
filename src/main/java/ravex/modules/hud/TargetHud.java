@@ -245,9 +245,7 @@ public class TargetHud extends ravex.modules.Module {
         graphics.pose().scale(scale, scale);
         graphics.pose().translate(-centerX, -centerY);
 
-        int bgAlpha = (int)(170 * hudAlpha);
-        int bgColor = ColorUtility.setAlpha(0x0A0A0E, bgAlpha);
-        Render2DUtility.drawPixelPerfectRound(graphics, bx, by, w, h, 6, bgColor);
+        Render2DUtility.drawAcrylic(graphics, bx, by, w, h, 7, hudAlpha, 0.45f);
 
         float hurtProgress = Math.max(targetHurtAnim, targetEntity != null ? targetEntity.hurtTime / 10f : 0f);
         float headScale = 1.0f - 0.15f * hurtProgress;
@@ -308,30 +306,46 @@ public class TargetHud extends ravex.modules.Module {
             animatedAbsorbPercent += (targetAbsorbFraction - animatedAbsorbPercent) * Math.min(1.0f, delta * 8.0f);
         }
 
+        int gridX = bx + w - 55;
+        int barX = bx + 44;
+        int barW = gridX - 4 - barX;
+        int barY = by + 31;
+
         String hpText = switch (healthDisplay) {
             case "HP" -> String.format("%.0f / %.0f", hp, maxHp);
             default -> maxHp > 0 ? String.format("%d%%", (int)(hp / maxHp * 100)) : "0%";
         };
         int hpTextColor = coloredHealthText ? ColorUtility.interpolate(lowHpColor, highHpColor, maxHp > 0 ? hp / maxHp : 1f) : 0xFFFFFFFF;
-        FontRenderUtility.drawString(graphics, hpText, nx, by + 21, ColorUtility.withAlpha(hpTextColor, (int)(255 * hudAlpha)), true);
-
-        int gridX = bx + w - 55;
-        int barX = bx + 44;
-        int barW = gridX - 4 - barX;
-        int barY = by + 32;
-
-        Render2DUtility.drawRound(graphics, barX, barY, barW, 3, 1, ColorUtility.withAlpha(0xFF1A1A2A, (int)(255 * hudAlpha)));
-
-        int fillHpW = (int) (barW * animatedHpPercent);
-        if (fillHpW > 0) {
-            int hpColor = ColorUtility.interpolate(lowHpColor, highHpColor, hp / maxHp);
-            Render2DUtility.drawRound(graphics, barX, barY, fillHpW, 3, 1, ColorUtility.withAlpha(hpColor, (int)(255 * hudAlpha)));
+        String absText = absorb > 0.05f ? String.format(" +%.0f", Math.ceil(absorb)) : "";
+        int hpW = FontRenderUtility.getStringWidth(hpText);
+        int absW = absText.isEmpty() ? 0 : FontRenderUtility.getStringWidth(absText);
+        int maxTextW = Math.max(20, barW);
+        if (hpW + absW <= maxTextW) {
+            FontRenderUtility.drawString(graphics, hpText, nx, by + 20, ColorUtility.withAlpha(hpTextColor, (int)(255 * hudAlpha)), true);
+            if (!absText.isEmpty()) {
+                FontRenderUtility.drawString(graphics, absText, nx + hpW, by + 20, ColorUtility.withAlpha(0xFFFFD54F, (int)(255 * hudAlpha)), true);
+            }
+        } else {
+            float sc = Math.max(0.62f, maxTextW / (float) Math.max(1, hpW + absW));
+            FontRenderUtility.FontType ft = FontRenderUtility.getCurrentFontType();
+            FontRenderUtility.drawScaled(graphics, ft, hpText, nx, by + 20, sc, ColorUtility.withAlpha(hpTextColor, (int)(255 * hudAlpha)), true);
+            if (!absText.isEmpty()) {
+                FontRenderUtility.drawScaled(graphics, ft, absText, nx + Math.round(hpW * sc), by + 20, sc, ColorUtility.withAlpha(0xFFFFD54F, (int)(255 * hudAlpha)), true);
+            }
         }
 
-        int fillAbsorbW = (int) (barW * animatedAbsorbPercent);
+        Render2DUtility.drawRound(graphics, barX, barY, barW, 4, 2, ColorUtility.withAlpha(0xFF1A1A2A, (int)(255 * hudAlpha)));
+
+        int fillHpW = Math.min(barW, Math.round(barW * Math.max(0f, Math.min(1f, animatedHpPercent))));
+        if (fillHpW > 0) {
+            int hpColor = ColorUtility.interpolate(lowHpColor, highHpColor, Math.max(0f, Math.min(1f, hp / Math.max(1f, maxHp))));
+            Render2DUtility.drawRound(graphics, barX, barY, fillHpW, 4, 2, ColorUtility.withAlpha(hpColor, (int)(255 * hudAlpha)));
+        }
+
+        int fillAbsorbW = Math.min(barW - fillHpW, Math.round(barW * Math.max(0f, Math.min(1f, animatedAbsorbPercent))));
         if (fillAbsorbW > 0) {
             int absorbX = barX + fillHpW;
-            Render2DUtility.drawRound(graphics, absorbX, barY, fillAbsorbW, 3, 1, ColorUtility.withAlpha(0xFFFFD54F, (int)(255 * hudAlpha)));
+            Render2DUtility.drawRound(graphics, absorbX, barY, fillAbsorbW, 4, 2, ColorUtility.withAlpha(0xFFFFD54F, (int)(255 * hudAlpha)));
         }
 
         int cellSize = 15;
@@ -377,16 +391,24 @@ public class TargetHud extends ravex.modules.Module {
         var mc = MinecraftWrapper.getWrapper();
         int pw = 140;
         int ph = 48;
-        int bgAlpha = (int) (200 * hudAlpha);
-        Render2DUtility.drawPixelPerfectRound(graphics, bx, by, pw, ph, 8, ColorUtility.setAlpha(0x0A0A0E, bgAlpha));
+        Render2DUtility.drawAcrylic(graphics, bx, by, pw, ph, 8, hudAlpha, 0.45f);
         if (target == null) return;
 
         float hp = target.getHealth();
         float maxHp = target.getMaxHealth();
         if (maxHp <= 0f) maxHp = 20f;
-        float hpFraction = Math.max(0f, Math.min(1f, hp / maxHp));
-        if (animatedHpPercent < 0f) animatedHpPercent = hpFraction;
-        else animatedHpPercent += (hpFraction - animatedHpPercent) * Math.min(1f, delta * 8f);
+        float absorb = Math.max(0f, target.getAbsorptionAmount());
+        float totalCap = maxHp + absorb;
+        float hpRatio = Math.max(0f, Math.min(1f, hp / maxHp));
+        float targetHpFrac = Math.max(0f, Math.min(1f, hp / totalCap));
+        float targetAbsFrac = Math.max(0f, Math.min(1f, absorb / totalCap));
+        if (animatedHpPercent < 0f) {
+            animatedHpPercent = targetHpFrac;
+            animatedAbsorbPercent = targetAbsFrac;
+        } else {
+            animatedHpPercent += (targetHpFrac - animatedHpPercent) * Math.min(1f, delta * 8f);
+            animatedAbsorbPercent += (targetAbsFrac - animatedAbsorbPercent) * Math.min(1f, delta * 8f);
+        }
 
         float hurtProgress = Math.max(targetHurtAnim, target.hurtTime / 10f);
         float headScale = 1f - 0.12f * hurtProgress;
@@ -445,20 +467,33 @@ public class TargetHud extends ravex.modules.Module {
         int barY = by + 34;
         int barH = 9;
         Render2DUtility.drawRound(graphics, barX, barY, barW, barH, 3, ColorUtility.withAlpha(0xFF14141E, (int) (255 * hudAlpha)));
-        int fillW = (int) (barW * Math.max(0f, Math.min(1f, animatedHpPercent)));
+        int fillW = Math.min(barW, Math.round(barW * Math.max(0f, Math.min(1f, animatedHpPercent))));
         if (fillW > 0) {
-            int hpColor = ColorUtility.interpolate(lowHpColor, highHpColor, hpFraction);
+            int hpColor = ColorUtility.interpolate(lowHpColor, highHpColor, hpRatio);
             Render2DUtility.drawRound(graphics, barX, barY, fillW, barH, 3, ColorUtility.withAlpha(hpColor, (int) (255 * hudAlpha)));
+        }
+        int absW = Math.min(barW - fillW, Math.round(barW * Math.max(0f, Math.min(1f, animatedAbsorbPercent))));
+        if (absW > 0) {
+            Render2DUtility.drawRound(graphics, barX + fillW, barY, absW, barH, 3, ColorUtility.withAlpha(0xFFFFD54F, (int) (255 * hudAlpha)));
         }
         String hpText = switch (healthDisplay) {
             case "HP" -> String.format("%.0f", hp);
-            default -> String.format("%d%%", (int) (hpFraction * 100));
+            default -> String.format("%d%%", (int) (hpRatio * 100));
         };
-        float numScale = 0.8f;
-        int tw = (int) (FontRenderUtility.getStringWidth(hpText) * numScale);
+        String absSuffix = absorb > 0.05f ? String.format(" +%.0f", Math.ceil(absorb)) : "";
+        int rawTotalW = FontRenderUtility.getStringWidth(hpText) + (absSuffix.isEmpty() ? 0 : FontRenderUtility.getStringWidth(absSuffix));
+        float numScale = Math.min(0.8f, (barW - 6) / (float) Math.max(1, rawTotalW));
+        int hpTw = Math.round(FontRenderUtility.getStringWidth(hpText) * numScale);
+        int absTw = absSuffix.isEmpty() ? 0 : Math.round(FontRenderUtility.getStringWidth(absSuffix) * numScale);
+        int startX = barX + (barW - (hpTw + absTw)) / 2;
         FontRenderUtility.drawScaled(graphics, FontRenderUtility.getCurrentFontType(), hpText,
-            barX + (barW - tw) / 2, barY + 1, numScale,
+            startX, barY + 1, numScale,
             ColorUtility.withAlpha(0xFFFFFFFF, (int) (255 * hudAlpha)), true);
+        if (!absSuffix.isEmpty()) {
+            FontRenderUtility.drawScaled(graphics, FontRenderUtility.getCurrentFontType(), absSuffix,
+                startX + hpTw, barY + 1, numScale,
+                ColorUtility.withAlpha(0xFFFFD54F, (int) (255 * hudAlpha)), true);
+        }
     }
 
     private void renderNew(GuiGraphics graphics, net.minecraft.world.entity.LivingEntity target, int bx, int by, float delta) {
@@ -468,19 +503,21 @@ public class TargetHud extends ravex.modules.Module {
         int ac = ColorUtility.getActiveColor();
         int a = (int) (255 * hudAlpha);
 
-        Render2DUtility.drawPixelPerfectRound(graphics, bx, by, pw, ph, 8, ColorUtility.withAlpha(0x0B0B12, (int) (215 * hudAlpha)));
+        Render2DUtility.drawAcrylic(graphics, bx, by, pw, ph, 8, hudAlpha, 0.45f);
         if (target == null) return;
 
         float hp = target.getHealth();
         float maxHp = Math.max(1f, target.getMaxHealth());
-        float absorb = target.getAbsorptionAmount();
+        float absorb = Math.max(0f, target.getAbsorptionAmount());
+        float totalCap = Math.max(1f, maxHp + absorb);
         float frac = Math.max(0f, Math.min(1f, hp / maxHp));
-        float absFrac = Math.max(0f, Math.min(1f, absorb / maxHp));
+        float hpBarFrac = Math.max(0f, Math.min(1f, hp / totalCap));
+        float absFrac = Math.max(0f, Math.min(1f, absorb / totalCap));
         if (animatedHpPercent < 0f) {
-            animatedHpPercent = frac;
+            animatedHpPercent = hpBarFrac;
             animatedAbsorbPercent = absFrac;
         } else {
-            animatedHpPercent += (frac - animatedHpPercent) * Math.min(1f, delta * 9f);
+            animatedHpPercent += (hpBarFrac - animatedHpPercent) * Math.min(1f, delta * 9f);
             animatedAbsorbPercent += (absFrac - animatedAbsorbPercent) * Math.min(1f, delta * 9f);
         }
 
@@ -561,11 +598,18 @@ public class TargetHud extends ravex.modules.Module {
 
         int tx = bx + 48;
         String hpText = switch (healthDisplay) {
+            case "HP" -> absorb > 0.05f ? String.format("%.1f+%.0f", hp, Math.ceil(absorb)) : String.format("%.1f", hp);
+            default -> absorb > 0.05f ? String.format("%d%%+%.0f", (int) (frac * 100), Math.ceil(absorb)) : String.format("%d%%", (int) (frac * 100));
+        };
+        int hpCol = coloredHealthText ? ColorUtility.interpolate(lowHpColor, highHpColor, frac) : 0xFFFFFFFF;
+        String baseHpText = switch (healthDisplay) {
             case "HP" -> String.format("%.1f", hp);
             default -> String.format("%d%%", (int) (frac * 100));
         };
-        int hpCol = coloredHealthText ? ColorUtility.interpolate(lowHpColor, highHpColor, frac) : 0xFFFFFFFF;
-        int hpW = FontRenderUtility.getStringWidth(hpText);
+        String absHpBadge = absorb > 0.05f ? String.format("+%.0f", Math.ceil(absorb)) : "";
+        int baseHpW = FontRenderUtility.getStringWidth(baseHpText);
+        int absBadgeW = absHpBadge.isEmpty() ? 0 : FontRenderUtility.getStringWidth(absHpBadge);
+        int hpW = baseHpW + absBadgeW;
         int totemPops = target instanceof net.minecraft.world.entity.player.Player
             ? totemCounts.getOrDefault(target.getUUID(), 0) : 0;
         int totemBadgeW = totemPops > 0 ? 8 + 3 + FontRenderUtility.getStringWidth("x" + totemPops) + 6 : 0;
@@ -580,25 +624,72 @@ public class TargetHud extends ravex.modules.Module {
         } else {
             FontRenderUtility.drawString(graphics, displayName, tx, by + 6, ColorUtility.withAlpha(0xFFFFFFFF, a), true);
         }
-        FontRenderUtility.drawString(graphics, hpText, bx + pw - hpW - 8, by + 6, ColorUtility.withAlpha(hpCol, a), true);
+        int hpStartX = bx + pw - hpW - 8;
+        FontRenderUtility.drawString(graphics, baseHpText, hpStartX, by + 6, ColorUtility.withAlpha(hpCol, a), true);
+        if (!absHpBadge.isEmpty()) {
+            FontRenderUtility.drawString(graphics, absHpBadge, hpStartX + baseHpW, by + 6, ColorUtility.withAlpha(0xFFFFD54F, a), true);
+        }
 
         int barX = tx;
         int barW = pw - (tx - bx) - 8;
         int barY = by + 21;
         int barH = 8;
         Render2DUtility.drawPixelPerfectRound(graphics, barX, barY, barW, barH, 3, ColorUtility.withAlpha(0x14141E, a));
-        int fill = (int) (barW * Math.max(0f, Math.min(1f, animatedHpPercent)));
+        int fill = Math.min(barW, Math.round(barW * Math.max(0f, Math.min(1f, animatedHpPercent))));
         if (fill > 0) {
             int hpColor = ColorUtility.interpolate(lowHpColor, highHpColor, frac);
             Render2DUtility.drawPixelPerfectRound(graphics, barX, barY, fill, barH, 3, ColorUtility.withAlpha(hpColor, a));
         }
-        int abs = (int) (barW * Math.max(0f, Math.min(1f, animatedAbsorbPercent)));
-        if (abs > 0 && fill < barW) {
-            Render2DUtility.drawPixelPerfectRound(graphics, barX + fill, barY, Math.min(abs, barW - fill), barH, 3, ColorUtility.withAlpha(0xFFFFD54F, a));
+        int abs = Math.min(barW - fill, Math.round(barW * Math.max(0f, Math.min(1f, animatedAbsorbPercent))));
+        if (abs > 0) {
+            Render2DUtility.drawPixelPerfectRound(graphics, barX + fill, barY, abs, barH, 3, ColorUtility.withAlpha(0xFFFFD54F, a));
         }
 
+        // Collect gear list before subText so subText + absorption badge never collide with gear icons
+        net.minecraft.world.entity.EquipmentSlot[] row = {
+            net.minecraft.world.entity.EquipmentSlot.MAINHAND,
+            net.minecraft.world.entity.EquipmentSlot.OFFHAND,
+            net.minecraft.world.entity.EquipmentSlot.HEAD,
+            net.minecraft.world.entity.EquipmentSlot.CHEST,
+            net.minecraft.world.entity.EquipmentSlot.LEGS,
+            net.minecraft.world.entity.EquipmentSlot.FEET
+        };
+        List<ItemStack> gear = new java.util.ArrayList<>();
+        for (net.minecraft.world.entity.EquipmentSlot slot : row) {
+            boolean show = (slot == net.minecraft.world.entity.EquipmentSlot.MAINHAND || slot == net.minecraft.world.entity.EquipmentSlot.OFFHAND)
+                ? showMainHand : showArmor;
+            if (!show) continue;
+            ItemStack item = target.getItemBySlot(slot);
+            if (!item.isEmpty()) gear.add(item);
+        }
+
+        int gearLeftX = gear.isEmpty() ? (bx + pw - 8) : (bx + pw - 8 - gear.size() * 10 + 1);
+        int maxSubW = Math.max(24, gearLeftX - 4 - tx);
         String subText = String.format("%.1f / %.1f", hp, maxHp);
-        FontRenderUtility.drawString(graphics, subText, tx, by + 33, ColorUtility.withAlpha(0xFF9A9AA8, a), false);
+        String absSub = absorb > 0.05f ? String.format(" +%.0f", Math.ceil(absorb)) : "";
+        int subW = FontRenderUtility.getStringWidth(subText);
+        int absSubW = absSub.isEmpty() ? 0 : FontRenderUtility.getStringWidth(absSub);
+        if (subW + absSubW > maxSubW) {
+            subText = String.format("%.0f/%.0f", hp, maxHp);
+            absSub = absorb > 0.05f ? String.format(" +%.0f", Math.ceil(absorb)) : "";
+            subW = FontRenderUtility.getStringWidth(subText);
+            absSubW = absSub.isEmpty() ? 0 : FontRenderUtility.getStringWidth(absSub);
+        }
+        int totalSubW = subW + absSubW;
+        if (totalSubW <= maxSubW) {
+            FontRenderUtility.drawString(graphics, subText, tx, by + 33, ColorUtility.withAlpha(0xFF9A9AA8, a), false);
+            if (!absSub.isEmpty()) {
+                FontRenderUtility.drawString(graphics, absSub, tx + subW, by + 33, ColorUtility.withAlpha(0xFFFFD54F, a), false);
+            }
+        } else {
+            float subScale = Math.max(0.60f, maxSubW / (float) Math.max(1, totalSubW));
+            FontRenderUtility.FontType ft = FontRenderUtility.getCurrentFontType();
+            int subY = by + 33 + Math.round((FontRenderUtility.getFontHeight() * (1f - subScale)) * 0.4f);
+            FontRenderUtility.drawScaled(graphics, ft, subText, tx, subY, subScale, ColorUtility.withAlpha(0xFF9A9AA8, a), false);
+            if (!absSub.isEmpty()) {
+                FontRenderUtility.drawScaled(graphics, ft, absSub, tx + Math.round(subW * subScale), subY, subScale, ColorUtility.withAlpha(0xFFFFD54F, a), false);
+            }
+        }
 
         // totem pops top right with a pop-in bounce
         if (totemPops > 0) {
@@ -626,22 +717,6 @@ public class TargetHud extends ravex.modules.Module {
         }
 
         // gear row, right aligned, main hand first
-        net.minecraft.world.entity.EquipmentSlot[] row = {
-            net.minecraft.world.entity.EquipmentSlot.MAINHAND,
-            net.minecraft.world.entity.EquipmentSlot.OFFHAND,
-            net.minecraft.world.entity.EquipmentSlot.HEAD,
-            net.minecraft.world.entity.EquipmentSlot.CHEST,
-            net.minecraft.world.entity.EquipmentSlot.LEGS,
-            net.minecraft.world.entity.EquipmentSlot.FEET
-        };
-        List<ItemStack> gear = new java.util.ArrayList<>();
-        for (net.minecraft.world.entity.EquipmentSlot slot : row) {
-            boolean show = (slot == net.minecraft.world.entity.EquipmentSlot.MAINHAND || slot == net.minecraft.world.entity.EquipmentSlot.OFFHAND)
-                ? showMainHand : showArmor;
-            if (!show) continue;
-            ItemStack item = target.getItemBySlot(slot);
-            if (!item.isEmpty()) gear.add(item);
-        }
         if (!gear.isEmpty()) {
             int step = 10;
             int ix = bx + pw - 8 - 9;

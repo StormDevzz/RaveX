@@ -15,10 +15,13 @@ import ravex.modules.client.Hud;
 import ravex.utility.misc.GuiOptimizerUtility;
 import ravex.utility.misc.CursorUtility;
 import ravex.utility.render.FontRenderUtility;
+import ravex.utility.render.KawaseBlur;
 import ravex.utility.render.animate.AnimationUtility;
 import ravex.mcwrapper.MinecraftWrapper;
 import java.util.ArrayList;
+import java.util.HashMap;
 import java.util.List;
+import java.util.Map;
 public class HudEditorScreen extends Screen {
     private final Screen parentScreen;
     private final long initTime;
@@ -37,11 +40,16 @@ public class HudEditorScreen extends Screen {
     private int frozenTargetY;
     private long savedFlashMs = -1;
     private final HudPanel panel = new HudPanel();
+    private final Map<Module, AnimationUtility.SpringAnimation> appearSprings = new HashMap<>();
+    private long lastAppearNanos = 0L;
     public HudEditorScreen(Screen parentScreen) {
         super(Component.literal(ravex.utility.misc.LanguageUtility.t("hud_editor_title")));
         this.parentScreen = parentScreen;
         this.initTime = System.currentTimeMillis();
         panel.rebuildEntries();
+        for (Module hm : ModuleManager.INSTANCE.getHudModules()) {
+            appearSprings.put(hm, new AnimationUtility.SpringAnimation(hm.getEnabled() ? 1f : 0f));
+        }
     }
     @Override
     protected void init() {
@@ -58,6 +66,17 @@ public class HudEditorScreen extends Screen {
         long elapsed = System.currentTimeMillis() - initTime;
         return Math.min(1.0f, elapsed / 120.0f);
     }
+    @Override
+    public void renderBackground(GuiGraphics graphics, int mouseX, int mouseY, float partialTicks) {
+        if (MinecraftWrapper.getWrapper().getLevel() == null) {
+            this.renderPanorama(graphics, partialTicks);
+        } else if (!Hud.isAcrylicBlurEnabled() && ModuleManager.get(Hud.class).editorBackground) {
+            try {
+                this.renderBlurredBackground(graphics);
+            } catch (IllegalStateException ignored) {}
+        }
+    }
+
     @Override
     public void render(GuiGraphics graphics, int mouseX, int mouseY, float partialTicks) {
         GuiOptimizerUtility.optimizeHudAnimations(ModuleManager.INSTANCE.getHudModules());
@@ -125,15 +144,51 @@ public class HudEditorScreen extends Screen {
                 dragSpringY = null;
             }
         }
+        long appearNowNanos = System.nanoTime();
+        float appearDt = lastAppearNanos == 0L ? 16f : Math.min(50f, (appearNowNanos - lastAppearNanos) / 1_000_000f);
+        lastAppearNanos = appearNowNanos;
+
         List<Module> hudMods = ModuleManager.INSTANCE.getHudModules();
         for (Module hm : hudMods) {
-            if (!hm.getEnabled()) continue;
+            AnimationUtility.SpringAnimation spring = appearSprings.computeIfAbsent(
+                hm, m -> new AnimationUtility.SpringAnimation(m.getEnabled() ? 1f : 0f)
+            );
+            boolean enabled = hm.getEnabled();
+            if (enabled) {
+                spring.stiffness(380f).damping(39f).mass(1f);
+            } else {
+                spring.stiffness(560f).damping(48f).mass(1f);
+            }
+            spring.setTarget(enabled ? 1f : 0f);
+            spring.update(appearDt);
+            float appearVal = spring.getValue();
+            if (!enabled && appearVal <= 0.08f) {
+                if (appearVal != 0f) {
+                    appearSprings.put(hm, new AnimationUtility.SpringAnimation(0f));
+                }
+                continue;
+            }
+
+            float clampedAppear = Math.max(0f, Math.min(1.04f, appearVal));
+            float popScale = 0.78f + 0.22f * clampedAppear;
+            float liftY = (1f - Math.min(1.0f, clampedAppear)) * 7f;
+            float tagAlpha = Math.max(0f, Math.min(1f, appearVal));
+
             int x1 = hm.getX(), y1 = hm.getY();
-            int x2 = x1 + Math.round(hm.getWidth() * hm.getUserScale());
-            int y2 = y1 + Math.round(hm.getHeight() * hm.getUserScale());
+            int scaledW = Math.round(hm.getWidth() * hm.getUserScale());
+            int scaledH = Math.round(hm.getHeight() * hm.getUserScale());
+            int x2 = x1 + scaledW;
+            int y2 = y1 + scaledH;
+            float centerX = x1 + scaledW * 0.5f;
+            float centerY = y1 + scaledH * 0.5f;
 
             var pose = graphics.pose();
             pose.pushMatrix();
+            if (Math.abs(popScale - 1f) > 0.001f || Math.abs(liftY) > 0.05f) {
+                pose.translate(centerX, centerY + liftY);
+                pose.scale(popScale, popScale);
+                pose.translate(-centerX, -centerY);
+            }
             pose.translate(x1, y1);
             pose.scale(hm.getUserScale(), hm.getUserScale());
             pose.translate(-x1, -y1);
@@ -143,11 +198,18 @@ public class HudEditorScreen extends Screen {
             int pad = 2;
             String name = ravex.utility.misc.LanguageUtility.moduleName(hm.getName());
             String tag = name.endsWith("Hud") ? name.substring(0, name.length() - 3) : name;
-            int tagX = x1, tagY = y1 - pad - 11;
+            int tagX = x1, tagY = y1 - pad - 11 + Math.round(liftY * 0.5f);
             if (tagY < 0) tagY = y2 + pad + 2;
-            FontRenderUtility.drawString(graphics, tag, tagX + 1, tagY + 1, 0xBB000000, false);
-            FontRenderUtility.drawString(graphics, tag, tagX, tagY, 0xFFAAAAAA, false);
+            int shadowCol = ColorUtility.withAlpha(0x000000, Math.round(0xBB * tagAlpha));
+            int textCol = ColorUtility.withAlpha(0xAAAAAA, Math.round(0xFF * tagAlpha));
+            FontRenderUtility.drawString(graphics, tag, tagX + 1, tagY + 1, shadowCol, false);
+            FontRenderUtility.drawString(graphics, tag, tagX, tagY, textCol, false);
         }
+
+        if (Hud.isAcrylicBlurEnabled()) {
+            KawaseBlur.requestMenuBackdropCapture(graphics);
+        }
+
         ClickGUI.hoveredDescription = null;
         panel.render(graphics, mouseX, mouseY, this.width, this.height, alpha, accentColor);
         renderDescription(graphics, mouseX, mouseY, alpha);
@@ -160,10 +222,20 @@ public class HudEditorScreen extends Screen {
         int hw = FontRenderUtility.getStringWidth(hint);
         int hx = (this.width - hw) / 2;
         int hy = this.height - 15;
-        Render2DUtility.drawRound(graphics, hx - 8, hy - 2, hw + 16, 13, 3, 0xA0080810);
-        Render2DUtility.drawSmoothRoundOutline(graphics, hx - 8, hy - 2, hw + 16, 13, 3, 1,
-            ColorUtility.applyAlpha(ModuleManager.get(ravex.modules.client.ClickGui.class).outlineColor, alpha / 255f));
-        FontRenderUtility.drawString(graphics, hint, hx, hy, 0xFFE0E0F0, true);
+        int hintX = hx - 8;
+        int hintY = hy - 2;
+        int hintW = hw + 16;
+        int hintH = 13;
+        int hintR = 5;
+        boolean hintBlurred = Hud.isAcrylicBlurEnabled()
+            && KawaseBlur.drawAcrylic(graphics, hintX, hintY, hintW, hintH, hintR, animAlpha);
+        KawaseBlur.drawRoundedSolid(graphics, hintX, hintY, hintW, hintH, hintR,
+            ColorUtility.applyAlpha(hintBlurred ? 0x68080A12 : 0xA8080A12, animAlpha));
+        KawaseBlur.drawRoundedOutline(graphics, hintX, hintY, hintW, hintH, hintR, 1.0f,
+            ColorUtility.applyAlpha(ModuleManager.get(ravex.modules.client.ClickGui.class).outlineColor, animAlpha));
+        FontRenderUtility.drawString(graphics, hint, hx, hy, ColorUtility.applyAlpha(0xFFE0E0F0, animAlpha), true);
+
+        updateCursor(mouseX, mouseY);
 
         super.render(graphics, mouseX, mouseY, partialTicks);
     }
@@ -215,7 +287,24 @@ public class HudEditorScreen extends Screen {
         return super.mouseClicked(event, handled);
     }
     @Override
+    public boolean mouseDragged(MouseButtonEvent event, double dragX, double dragY) {
+        if (closing) return true;
+        if (ClickGUI.activeColorPalette != null) {
+            return ClickGUI.activeColorPalette.mouseDragged(event.x(), event.button());
+        }
+        if (ClickGUI.activeNumberParameterElement != null && ClickGUI.activeNumberParameterElement.handleTextMouseDragged(event.x(), event.button())) {
+            return true;
+        }
+        if (ClickGUI.activeStringParameterElement != null && ClickGUI.activeStringParameterElement.handleTextMouseDragged(event.x(), event.button())) {
+            return true;
+        }
+        return super.mouseDragged(event, dragX, dragY);
+    }
+    @Override
     public boolean mouseReleased(MouseButtonEvent event) {
+        if (ClickGUI.activeColorPalette != null) ClickGUI.activeColorPalette.mouseReleased();
+        if (ClickGUI.activeNumberParameterElement != null) ClickGUI.activeNumberParameterElement.stopTextDrag();
+        if (ClickGUI.activeStringParameterElement != null) ClickGUI.activeStringParameterElement.stopTextDrag();
         if (event.button() == 0) {
             boolean wasDragging = draggingHud != null || panel.isPanelDragging();
             if (draggingHud != null) {
@@ -263,9 +352,35 @@ public class HudEditorScreen extends Screen {
         return super.mouseScrolled(mouseX, mouseY, horizontalAmount, verticalAmount);
     }
 
-    @Override
-    public void mouseMoved(double mouseX, double mouseY) {
-        int mx = (int) mouseX, my = (int) mouseY;
+    private void updateCursor(int mx, int my) {
+        if (ClickGUI.activeColorPalette != null) {
+            if (ClickGUI.activeColorPalette.wantsIbeamCursor(mx, my)) {
+                CursorUtility.setIbeam();
+            } else {
+                CursorUtility.reset();
+            }
+            return;
+        }
+        if (ClickGUI.activeKeybindElement != null) {
+            CursorUtility.setCrosshair();
+            return;
+        }
+        if (ClickGUI.activeNumberParameterElement != null && ClickGUI.activeNumberParameterElement.wantsIbeamCursor(mx, my)) {
+            CursorUtility.setIbeam();
+            return;
+        }
+        if (ClickGUI.activeStringParameterElement != null && ClickGUI.activeStringParameterElement.wantsIbeamCursor(mx, my)) {
+            CursorUtility.setIbeam();
+            return;
+        }
+        if (panel.wantsIbeamCursor(mx, my)) {
+            CursorUtility.setIbeam();
+            return;
+        }
+        if (draggingHud != null || panel.isPanelDragging()) {
+            CursorUtility.setHand();
+            return;
+        }
         boolean overHud = false;
         for (Module hm : ModuleManager.INSTANCE.getHudModules()) {
             if (!hm.getEnabled()) continue;
@@ -282,6 +397,11 @@ public class HudEditorScreen extends Screen {
         } else {
             CursorUtility.reset();
         }
+    }
+
+    @Override
+    public void mouseMoved(double mouseX, double mouseY) {
+        updateCursor((int) mouseX, (int) mouseY);
         super.mouseMoved(mouseX, mouseY);
     }
 
@@ -310,30 +430,26 @@ public class HudEditorScreen extends Screen {
             return true;
         }
         if (ClickGUI.activeNumberParameterElement != null) {
-            if (event.key() == GLFW.GLFW_KEY_ESCAPE || event.key() == GLFW.GLFW_KEY_ENTER) {
+            if (event.key() == GLFW.GLFW_KEY_ESCAPE) {
+                ClickGUI.activeNumberParameterElement.cancelInput();
+                ClickGUI.activeNumberParameterElement = null;
+                return true;
+            }
+            if (event.key() == GLFW.GLFW_KEY_ENTER || event.key() == GLFW.GLFW_KEY_KP_ENTER) {
                 ClickGUI.activeNumberParameterElement.applyInput();
                 ClickGUI.activeNumberParameterElement = null;
                 return true;
             }
-            if (event.key() == GLFW.GLFW_KEY_BACKSPACE) {
-                ClickGUI.activeNumberParameterElement.removeLastChar();
-                return true;
-            }
+            ClickGUI.activeNumberParameterElement.handleNumberKey(event.key());
             return true;
         }
         if (ClickGUI.activeStringParameterElement != null) {
-            ravex.parameter.StringParameter sp = (ravex.parameter.StringParameter) ClickGUI.activeStringParameterElement.getParameter();
-            if (event.key() == GLFW.GLFW_KEY_ESCAPE || event.key() == GLFW.GLFW_KEY_ENTER) {
+            if (event.key() == GLFW.GLFW_KEY_ESCAPE || event.key() == GLFW.GLFW_KEY_ENTER || event.key() == GLFW.GLFW_KEY_KP_ENTER) {
+                ClickGUI.activeStringParameterElement.stopTextDrag();
                 ClickGUI.activeStringParameterElement = null;
                 return true;
             }
-            if (event.key() == GLFW.GLFW_KEY_BACKSPACE) {
-                String val = sp.getValue();
-                if (!val.isEmpty()) {
-                    sp.setValue(val.substring(0, val.length() - 1));
-                }
-                return true;
-            }
+            ClickGUI.activeStringParameterElement.handleStringKey(event.key());
             return true;
         }
         if (event.key() == GLFW.GLFW_KEY_ESCAPE) { doSave(); return true; }
@@ -359,21 +475,11 @@ public class HudEditorScreen extends Screen {
             return true;
         }
         if (ClickGUI.activeNumberParameterElement != null) {
-            String text = event.codepointAsString();
-            if (!text.isEmpty()) {
-                char ch = text.charAt(0);
-                if ((ch >= '0' && ch <= '9') || ch == '.' || ch == '-') {
-                    ClickGUI.activeNumberParameterElement.appendChar(ch);
-                }
-            }
+            ClickGUI.activeNumberParameterElement.handleNumberChar(event.codepointAsString());
             return true;
         }
         if (ClickGUI.activeStringParameterElement != null) {
-            ravex.parameter.StringParameter sp = (ravex.parameter.StringParameter) ClickGUI.activeStringParameterElement.getParameter();
-            String text = event.codepointAsString();
-            if (!text.isEmpty() && text.charAt(0) >= 32 && text.charAt(0) < 127) {
-                sp.setValue(sp.getValue() + text);
-            }
+            ClickGUI.activeStringParameterElement.handleStringChar(event.codepointAsString());
             return true;
         }
         return super.charTyped(event);
@@ -411,7 +517,7 @@ public class HudEditorScreen extends Screen {
         if (dy < 0) dy = 2;
 
         float animAlpha = alpha / 255f;
-        ClickGUI.drawDescriptionBackground(graphics, dx, dy, tw, th, animAlpha);
+        ClickGUI.drawDescriptionBackground(graphics, dx, dy, tw, th, animAlpha, Hud.isAcrylicBlurEnabled());
 
         int ly = dy + padY;
         int textColor = ClickGUI.getDescriptionTextColor(desc, (int) (alpha * 0.9f));
@@ -461,6 +567,7 @@ public class HudEditorScreen extends Screen {
         ClickGUI.activeKeybindElement = null;
         ClickGUI.activeColorPalette = null;
         ClickGUI.activeColorParameter = null;
+        CursorUtility.reset();
         super.removed();
     }
 }

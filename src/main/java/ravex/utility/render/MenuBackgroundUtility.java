@@ -27,6 +27,48 @@ public final class MenuBackgroundUtility {
     private static final String[] GIF_IDS = {"gif1", "gif2", "gif3", "gif4", "gif5", "gif6", "gif7", "gif8", "gif9", "gif10"};
     private static final String[] EMPTY_GIFS = new String[0];
     private static final Identifier TEXTURE_ID = Identifier.fromNamespaceAndPath("ravex", "menu_bg");
+    private static final Identifier WINTER_LOGO_ID = Identifier.fromNamespaceAndPath("ravex", "menu_winter_logo");
+    private static final Identifier WINTER_LOGO_GLOW_ID = Identifier.fromNamespaceAndPath("ravex", "menu_winter_logo_glow");
+    private static final Identifier WINTER_SNOW_ID = Identifier.fromNamespaceAndPath("ravex", "menu_winter_snow");
+    private static final Identifier WINTER_CRYSTAL_ID = Identifier.fromNamespaceAndPath("ravex", "menu_winter_crystal");
+    private static final Identifier WINTER_HALO_ID = Identifier.fromNamespaceAndPath("ravex", "menu_winter_halo");
+    private static final Identifier WINTER_AURORA_ID = Identifier.fromNamespaceAndPath("ravex", "menu_winter_aurora");
+
+    private static boolean winterAssetsInit;
+    private static boolean winterLogoReady;
+    private static boolean winterLogoGlowReady;
+    private static int winterLogoW = 768;
+    private static int winterLogoH = 879;
+    private static int winterGlowW = 896;
+    private static int winterGlowH = 1007;
+    private static final int WINTER_GLOW_PAD = 112;
+    private static boolean winterSnowReady;
+    private static boolean winterCrystalReady;
+    private static boolean winterHaloReady;
+    private static boolean winterAuroraReady;
+
+    private static final int SNOW_COUNT = 120;
+    private static final float[] snowX = new float[SNOW_COUNT];
+    private static final float[] snowY = new float[SNOW_COUNT];
+    private static final float[] snowSize = new float[SNOW_COUNT];
+    private static final float[] snowSpeedY = new float[SNOW_COUNT];
+    private static final float[] snowDrift = new float[SNOW_COUNT];
+    private static final float[] snowPhase = new float[SNOW_COUNT];
+    private static final float[] snowAlpha = new float[SNOW_COUNT];
+    private static final float[] snowAngle = new float[SNOW_COUNT];
+    private static final float[] snowSpin = new float[SNOW_COUNT];
+    private static final int[] snowTint = new int[SNOW_COUNT];
+    private static boolean snowInitialized;
+    private static long winterLastNs;
+    private static float winterTime;
+
+    private static final int STAR_COUNT = 64;
+    private static final float[] starX = new float[STAR_COUNT];
+    private static final float[] starY = new float[STAR_COUNT];
+    private static final float[] starSpeed = new float[STAR_COUNT];
+    private static final float[] starPhase = new float[STAR_COUNT];
+    private static final float[] starSize = new float[STAR_COUNT];
+    private static boolean starsInitialized;
 
     private static volatile String[] customGifs = EMPTY_GIFS;
     private static volatile boolean customSource;
@@ -127,6 +169,10 @@ public final class MenuBackgroundUtility {
 
     public static void render(GuiGraphics graphics) {
         latestColor = resolveColor();
+        if (resolveWinterMode()) {
+            renderWinterBackground(graphics);
+            return;
+        }
         boolean gifMode = resolveGifMode();
 
         if (!gifMode) {
@@ -174,6 +220,17 @@ public final class MenuBackgroundUtility {
         Render2DUtility.popScissor(graphics);
     }
 
+    private static boolean resolveWinterMode() {
+        MainMenu menu = Modules.get(MainMenu.class);
+        if (menu == null) return true;
+        if ("Custom".equals(menu.mode)) {
+            refreshCustomGifs(false);
+            return customGifs.length == 0;
+        }
+        // Default mode: Winter + single RaveX logo (also handles legacy saved "GIF" config)
+        return !"Procedural".equals(menu.bgMode);
+    }
+
     private static boolean resolveGifMode() {
         MainMenu menu = Modules.get(MainMenu.class);
         if (menu == null) {
@@ -186,7 +243,533 @@ public final class MenuBackgroundUtility {
             return customGifs.length > 0;
         }
         customSource = false;
-        return "GIF".equals(menu.bgMode);
+        return false;
+    }
+
+    public static java.awt.image.BufferedImage bleedAlphaEdges(java.awt.image.BufferedImage img, int passes) {
+        int w = img.getWidth();
+        int h = img.getHeight();
+        int n = w * h;
+        int[] px = img.getRGB(0, 0, w, h, null, 0, w);
+        boolean[] valid = new boolean[n];
+        for (int i = 0; i < n; i++) {
+            int a = (px[i] >>> 24) & 0xFF;
+            if (a > 4) {
+                valid[i] = true;
+            } else {
+                px[i] = a << 24;
+            }
+        }
+        int[] nextPx = new int[n];
+        boolean[] nextValid = new boolean[n];
+        for (int pass = 0; pass < passes; pass++) {
+            System.arraycopy(px, 0, nextPx, 0, n);
+            System.arraycopy(valid, 0, nextValid, 0, n);
+            for (int y = 0; y < h; y++) {
+                int y0 = Math.max(0, y - 1);
+                int y1 = Math.min(h - 1, y + 1);
+                for (int x = 0; x < w; x++) {
+                    int idx = y * w + x;
+                    if (valid[idx]) continue;
+                    int x0 = Math.max(0, x - 1);
+                    int x1 = Math.min(w - 1, x + 1);
+                    int sr = 0, sg = 0, sb = 0, cnt = 0;
+                    for (int ny = y0; ny <= y1; ny++) {
+                        int row = ny * w;
+                        for (int nx = x0; nx <= x1; nx++) {
+                            int nIdx = row + nx;
+                            if (!valid[nIdx]) continue;
+                            int c = px[nIdx];
+                            sr += (c >> 16) & 0xFF;
+                            sg += (c >> 8) & 0xFF;
+                            sb += c & 0xFF;
+                            cnt++;
+                        }
+                    }
+                    if (cnt > 0) {
+                        int a = px[idx] & 0xFF000000;
+                        nextPx[idx] = a | ((sr / cnt) << 16) | ((sg / cnt) << 8) | (sb / cnt);
+                        nextValid[idx] = true;
+                    }
+                }
+            }
+            int[] tmpP = px; px = nextPx; nextPx = tmpP;
+            boolean[] tmpV = valid; valid = nextValid; nextValid = tmpV;
+        }
+        java.awt.image.BufferedImage out = new java.awt.image.BufferedImage(w, h, java.awt.image.BufferedImage.TYPE_INT_ARGB);
+        out.setRGB(0, 0, w, h, px, 0, w);
+        return out;
+    }
+
+    private static java.awt.image.BufferedImage highQualityScale(java.awt.image.BufferedImage src, int targetW, int targetH) {
+        // Convert to premultiplied ARGB first so transparent white pixels (255,255,255,0) never bleed into edges
+        int w = src.getWidth();
+        int h = src.getHeight();
+        java.awt.image.BufferedImage current = new java.awt.image.BufferedImage(w, h, java.awt.image.BufferedImage.TYPE_INT_ARGB_PRE);
+        java.awt.Graphics2D initG = current.createGraphics();
+        initG.setComposite(java.awt.AlphaComposite.Src);
+        initG.drawImage(src, 0, 0, null);
+        initG.dispose();
+
+        // Multi-step halving avoids aliasing when downscaling large logos for 1080p/2K/4K
+        while (w / 2 >= targetW && h / 2 >= targetH) {
+            w = Math.max(targetW, w / 2);
+            h = Math.max(targetH, h / 2);
+            java.awt.image.BufferedImage next = new java.awt.image.BufferedImage(w, h, java.awt.image.BufferedImage.TYPE_INT_ARGB_PRE);
+            java.awt.Graphics2D g = next.createGraphics();
+            g.setComposite(java.awt.AlphaComposite.Src);
+            g.setRenderingHint(java.awt.RenderingHints.KEY_INTERPOLATION, java.awt.RenderingHints.VALUE_INTERPOLATION_BICUBIC);
+            g.setRenderingHint(java.awt.RenderingHints.KEY_RENDERING, java.awt.RenderingHints.VALUE_RENDER_QUALITY);
+            g.setRenderingHint(java.awt.RenderingHints.KEY_ANTIALIASING, java.awt.RenderingHints.VALUE_ANTIALIAS_ON);
+            g.drawImage(current, 0, 0, w, h, null);
+            g.dispose();
+            current = next;
+        }
+        if (w != targetW || h != targetH) {
+            java.awt.image.BufferedImage dst = new java.awt.image.BufferedImage(targetW, targetH, java.awt.image.BufferedImage.TYPE_INT_ARGB_PRE);
+            java.awt.Graphics2D g = dst.createGraphics();
+            g.setComposite(java.awt.AlphaComposite.Src);
+            g.setRenderingHint(java.awt.RenderingHints.KEY_INTERPOLATION, java.awt.RenderingHints.VALUE_INTERPOLATION_BICUBIC);
+            g.setRenderingHint(java.awt.RenderingHints.KEY_RENDERING, java.awt.RenderingHints.VALUE_RENDER_QUALITY);
+            g.setRenderingHint(java.awt.RenderingHints.KEY_ANTIALIASING, java.awt.RenderingHints.VALUE_ANTIALIAS_ON);
+            g.drawImage(current, 0, 0, targetW, targetH, null);
+            g.dispose();
+            current = dst;
+        }
+        // Convert back to straight ARGB and dilate edge colors into transparent neighbors to kill GPU bilinear white fringe
+        java.awt.image.BufferedImage straight = new java.awt.image.BufferedImage(targetW, targetH, java.awt.image.BufferedImage.TYPE_INT_ARGB);
+        java.awt.Graphics2D outG = straight.createGraphics();
+        outG.setComposite(java.awt.AlphaComposite.Src);
+        outG.drawImage(current, 0, 0, null);
+        outG.dispose();
+        return bleedAlphaEdges(straight, 5);
+    }
+
+    private static NativeImage bufferedToNative(java.awt.image.BufferedImage img) {
+        int w = img.getWidth();
+        int h = img.getHeight();
+        NativeImage out = new NativeImage(w, h, false);
+        for (int y = 0; y < h; y++) {
+            for (int x = 0; x < w; x++) {
+                out.setPixel(x, y, img.getRGB(x, y));
+            }
+        }
+        return out;
+    }
+
+    private static void ensureWinterAssets() {
+        if (winterAssetsInit) return;
+        winterAssetsInit = true;
+        var texMgr = MinecraftWrapper.getWrapper().getTextureManager();
+
+        // 1. Single menu logo image (ravexv2.png) rendered crisp for 2K/4K + true silhouette Gaussian bloom glow
+        try (InputStream stream = MenuBackgroundUtility.class.getResourceAsStream("/assets/ravex/textures/ravexv2.png")) {
+            if (stream != null) {
+                java.awt.image.BufferedImage src = javax.imageio.ImageIO.read(stream);
+                if (src != null) {
+                    int targetH = 880;
+                    int targetW = Math.max(1, Math.round(targetH * (src.getWidth() / (float) Math.max(1, src.getHeight()))));
+                    java.awt.image.BufferedImage crisp = highQualityScale(src, targetW, targetH);
+                    winterLogoW = crisp.getWidth();
+                    winterLogoH = crisp.getHeight();
+
+                    DynamicTexture logoTex = new DynamicTexture(() -> "menu_winter_logo", bufferedToNative(crisp));
+                    Render2DUtility.setLinearSampler(logoTex);
+                    texMgr.register(WINTER_LOGO_ID, logoTex);
+                    winterLogoReady = true;
+
+                    // Build true silhouette glow (pure ice-blue/cyan aura, no white clipping) at half res
+                    int gScale = 2;
+                    int gw = Math.max(1, winterLogoW / gScale);
+                    int gh = Math.max(1, winterLogoH / gScale);
+                    int pad = WINTER_GLOW_PAD / gScale;
+                    int canvasW = gw + pad * 2;
+                    int canvasH = gh + pad * 2;
+
+                    java.awt.image.BufferedImage smallLogo = highQualityScale(crisp, gw, gh);
+                    java.awt.image.BufferedImage maskAlpha = new java.awt.image.BufferedImage(canvasW, canvasH, java.awt.image.BufferedImage.TYPE_INT_ARGB_PRE);
+                    for (int y = 0; y < gh; y++) {
+                        for (int x = 0; x < gw; x++) {
+                            int a = (smallLogo.getRGB(x, y) >>> 24) & 0xFF;
+                            if (a == 0) continue;
+                            maskAlpha.setRGB(x + pad, y + pad, (a << 24) | (a << 16) | (a << 8) | a);
+                        }
+                    }
+
+                    java.awt.image.BufferedImage wideBlur = GaussianFilter.blur(maskAlpha, 26);
+                    java.awt.image.BufferedImage tightBlur = GaussianFilter.blur(maskAlpha, 8);
+
+                    java.awt.image.BufferedImage combined = new java.awt.image.BufferedImage(canvasW, canvasH, java.awt.image.BufferedImage.TYPE_INT_ARGB);
+                    for (int y = 0; y < canvasH; y++) {
+                        for (int x = 0; x < canvasW; x++) {
+                            float aWide = ((wideBlur.getRGB(x, y) >>> 24) & 0xFF) / 255f;
+                            float aTight = ((tightBlur.getRGB(x, y) >>> 24) & 0xFF) / 255f;
+                            float wWide = aWide * 0.72f;
+                            float wTight = aTight * 0.58f;
+                            float outAf = Math.min(0.88f, wWide + wTight - wWide * wTight * 0.35f);
+                            int outA = Math.round(outAf * 255f);
+                            if (outA <= 0) {
+                                combined.setRGB(x, y, 0);
+                                continue;
+                            }
+                            // Smoothly blend deep electric blue (#1A7EFF) in outer bloom to crisp sky-cyan (#4CC9FF) near rim
+                            float t = wTight / Math.max(0.0001f, wWide + wTight);
+                            int ur = Math.round(26f + (76f - 26f) * t);
+                            int ug = Math.round(126f + (201f - 126f) * t);
+                            int ub = 255;
+                            combined.setRGB(x, y, (outA << 24) | (ur << 16) | (ug << 8) | ub);
+                        }
+                    }
+
+                    winterGlowW = canvasW;
+                    winterGlowH = canvasH;
+                    DynamicTexture glowTex = new DynamicTexture(() -> "menu_winter_logo_glow", bufferedToNative(combined));
+                    Render2DUtility.setLinearSampler(glowTex);
+                    texMgr.register(WINTER_LOGO_GLOW_ID, glowTex);
+                    winterLogoGlowReady = true;
+                }
+            }
+        } catch (Throwable ignored) {}
+
+        // 2. High-res soft glowing snow-orb sprite (64x64) for distant flakes & stars
+        try {
+            int sz = 64;
+            NativeImage img = new NativeImage(sz, sz, false);
+            float c = (sz - 1) * 0.5f;
+            for (int y = 0; y < sz; y++) {
+                float dy = (y - c) / c;
+                for (int x = 0; x < sz; x++) {
+                    float dx = (x - c) / c;
+                    float d2 = dx * dx + dy * dy;
+                    float glow = (float) Math.exp(-d2 * 4.2f);
+                    float core = Math.max(0f, 1f - (float) Math.sqrt(d2) * 1.65f);
+                    float a = Math.max(0f, Math.min(1f, glow * 0.72f + core * core * 0.65f));
+                    if (d2 >= 1.0f) a = 0f;
+                    img.setPixel(x, y, (Math.round(a * 255f) << 24) | 0x00FFFFFF);
+                }
+            }
+            DynamicTexture tex = new DynamicTexture(() -> "menu_winter_snow", img);
+            Render2DUtility.setLinearSampler(tex);
+            texMgr.register(WINTER_SNOW_ID, tex);
+            winterSnowReady = true;
+        } catch (Throwable ignored) {}
+
+        // 2b. Ultra-crisp 128x128 6-pointed crystalline snowflake sprite for 2K/4K monitors
+        try {
+            int sz = 128;
+            java.awt.image.BufferedImage flake = new java.awt.image.BufferedImage(sz, sz, java.awt.image.BufferedImage.TYPE_INT_ARGB);
+            java.awt.Graphics2D g = flake.createGraphics();
+            g.setRenderingHint(java.awt.RenderingHints.KEY_ANTIALIASING, java.awt.RenderingHints.VALUE_ANTIALIAS_ON);
+            g.setRenderingHint(java.awt.RenderingHints.KEY_STROKE_CONTROL, java.awt.RenderingHints.VALUE_STROKE_PURE);
+            g.setRenderingHint(java.awt.RenderingHints.KEY_RENDERING, java.awt.RenderingHints.VALUE_RENDER_QUALITY);
+
+            float cx = sz * 0.5f;
+            float cy = sz * 0.5f;
+            float radius = sz * 0.43f;
+
+            // Soft frosty halo behind the crystal
+            java.awt.RadialGradientPaint haloPaint = new java.awt.RadialGradientPaint(
+                cx, cy, radius * 0.92f,
+                new float[]{0.0f, 0.35f, 1.0f},
+                new java.awt.Color[]{
+                    new java.awt.Color(255, 255, 255, 115),
+                    new java.awt.Color(210, 240, 255, 42),
+                    new java.awt.Color(200, 235, 255, 0)
+                }
+            );
+            g.setPaint(haloPaint);
+            g.fill(new java.awt.geom.Ellipse2D.Float(cx - radius, cy - radius, radius * 2f, radius * 2f));
+
+            // 6 symmetric crystal arms with delicate herringbone branches
+            g.setColor(new java.awt.Color(255, 255, 255, 245));
+            java.awt.BasicStroke mainStroke = new java.awt.BasicStroke(4.2f, java.awt.BasicStroke.CAP_ROUND, java.awt.BasicStroke.JOIN_ROUND);
+            java.awt.BasicStroke branchStroke = new java.awt.BasicStroke(3.0f, java.awt.BasicStroke.CAP_ROUND, java.awt.BasicStroke.JOIN_ROUND);
+            java.awt.BasicStroke tipStroke = new java.awt.BasicStroke(2.2f, java.awt.BasicStroke.CAP_ROUND, java.awt.BasicStroke.JOIN_ROUND);
+
+            for (int arm = 0; arm < 6; arm++) {
+                double ang = arm * (Math.PI / 3.0);
+                double cos = Math.cos(ang);
+                double sin = Math.sin(ang);
+
+                // Primary crystal spine
+                g.setStroke(mainStroke);
+                g.draw(new java.awt.geom.Line2D.Double(cx, cy, cx + cos * radius, cy + sin * radius));
+
+                // Inner branch pair (at 42% radius)
+                double b1x = cx + cos * (radius * 0.42);
+                double b1y = cy + sin * (radius * 0.42);
+                double b1Len = radius * 0.34;
+                g.setStroke(branchStroke);
+                g.draw(new java.awt.geom.Line2D.Double(b1x, b1y,
+                    b1x + Math.cos(ang + Math.PI / 3.0) * b1Len,
+                    b1y + Math.sin(ang + Math.PI / 3.0) * b1Len));
+                g.draw(new java.awt.geom.Line2D.Double(b1x, b1y,
+                    b1x + Math.cos(ang - Math.PI / 3.0) * b1Len,
+                    b1y + Math.sin(ang - Math.PI / 3.0) * b1Len));
+
+                // Outer branch pair (at 70% radius)
+                double b2x = cx + cos * (radius * 0.70);
+                double b2y = cy + sin * (radius * 0.70);
+                double b2Len = radius * 0.22;
+                g.setStroke(tipStroke);
+                g.draw(new java.awt.geom.Line2D.Double(b2x, b2y,
+                    b2x + Math.cos(ang + Math.PI / 3.0) * b2Len,
+                    b2y + Math.sin(ang + Math.PI / 3.0) * b2Len));
+                g.draw(new java.awt.geom.Line2D.Double(b2x, b2y,
+                    b2x + Math.cos(ang - Math.PI / 3.0) * b2Len,
+                    b2y + Math.sin(ang - Math.PI / 3.0) * b2Len));
+            }
+
+            // Crisp hexagonal ice ring in the center
+            java.awt.geom.Path2D.Double hex = new java.awt.geom.Path2D.Double();
+            double hexR = radius * 0.22;
+            for (int k = 0; k < 6; k++) {
+                double a = k * (Math.PI / 3.0);
+                double hx = cx + Math.cos(a) * hexR;
+                double hy = cy + Math.sin(a) * hexR;
+                if (k == 0) hex.moveTo(hx, hy);
+                else hex.lineTo(hx, hy);
+            }
+            hex.closePath();
+            g.setStroke(tipStroke);
+            g.draw(hex);
+            g.dispose();
+
+            DynamicTexture crystalTex = new DynamicTexture(() -> "menu_winter_crystal", bufferedToNative(flake));
+            Render2DUtility.setLinearSampler(crystalTex);
+            texMgr.register(WINTER_CRYSTAL_ID, crystalTex);
+            winterCrystalReady = true;
+        } catch (Throwable ignored) {}
+
+        // 3. High-res smooth radial ice halo (256x256)
+        try {
+            int sz = 256;
+            NativeImage img = new NativeImage(sz, sz, false);
+            float c = (sz - 1) * 0.5f;
+            for (int y = 0; y < sz; y++) {
+                float dy = (y - c) / c;
+                for (int x = 0; x < sz; x++) {
+                    float dx = (x - c) / c;
+                    float d = (float) Math.sqrt(dx * dx + dy * dy);
+                    float falloff = Math.max(0f, 1f - d);
+                    float a = falloff * falloff * falloff;
+                    img.setPixel(x, y, (Math.round(a * 255f) << 24) | 0x00FFFFFF);
+                }
+            }
+            DynamicTexture tex = new DynamicTexture(() -> "menu_winter_halo", img);
+            Render2DUtility.setLinearSampler(tex);
+            texMgr.register(WINTER_HALO_ID, tex);
+            winterHaloReady = true;
+        } catch (Throwable ignored) {}
+
+        // 4. High-res smooth aurora curtain texture (512x256)
+        try {
+            int aw = 512, ah = 256;
+            NativeImage img = new NativeImage(aw, ah, false);
+            for (int y = 0; y < ah; y++) {
+                float v = y / (float) (ah - 1);
+                float vertical = (float) Math.sin(v * Math.PI);
+                vertical = vertical * vertical;
+                for (int x = 0; x < aw; x++) {
+                    float u = x / (float) (aw - 1);
+                    float horiz = (float) Math.sin(u * Math.PI);
+                    horiz = horiz * horiz;
+                    float wave = 0.55f + 0.30f * (float) Math.sin(u * Math.PI * 4.0 + Math.sin(v * 3.0) * 1.4)
+                        + 0.15f * (float) Math.sin(u * Math.PI * 10.0 - v * 2.2);
+                    float a = Math.max(0f, Math.min(1f, vertical * horiz * wave));
+                    img.setPixel(x, y, (Math.round(a * 255f) << 24) | 0x00FFFFFF);
+                }
+            }
+            DynamicTexture tex = new DynamicTexture(() -> "menu_winter_aurora", img);
+            Render2DUtility.setLinearSampler(tex);
+            texMgr.register(WINTER_AURORA_ID, tex);
+            winterAuroraReady = true;
+        } catch (Throwable ignored) {}
+    }
+
+    private static void initWinterParticles() {
+        if (!starsInitialized) {
+            starsInitialized = true;
+            java.util.Random rnd = new java.util.Random(20261202L);
+            for (int i = 0; i < STAR_COUNT; i++) {
+                starX[i] = rnd.nextFloat();
+                starY[i] = rnd.nextFloat() * 0.62f;
+                starSpeed[i] = 1.2f + rnd.nextFloat() * 2.6f;
+                starPhase[i] = rnd.nextFloat() * 6.28318f;
+                starSize[i] = rnd.nextFloat() < 0.72f ? 1.0f : 1.6f;
+            }
+        }
+        if (!snowInitialized) {
+            snowInitialized = true;
+            java.util.Random rnd = new java.util.Random(12022026L);
+            for (int i = 0; i < SNOW_COUNT; i++) {
+                snowX[i] = rnd.nextFloat();
+                snowY[i] = rnd.nextFloat();
+                snowPhase[i] = rnd.nextFloat() * 6.28318f;
+                snowAngle[i] = rnd.nextFloat() * 6.28318f;
+                snowSpin[i] = (rnd.nextFloat() - 0.5f) * 1.15f;
+                if (i < 55) {
+                    // Far background soft snow motes
+                    snowSize[i] = 2.0f + rnd.nextFloat() * 1.4f;
+                    snowSpeedY[i] = 0.030f + rnd.nextFloat() * 0.020f;
+                    snowDrift[i] = 0.008f + rnd.nextFloat() * 0.008f;
+                    snowAlpha[i] = 0.28f + rnd.nextFloat() * 0.22f;
+                    snowTint[i] = 0x00CBE8FF;
+                } else if (i < 98) {
+                    // Mid-ground crystalline snowflakes
+                    snowSize[i] = 5.2f + rnd.nextFloat() * 2.8f;
+                    snowSpeedY[i] = 0.052f + rnd.nextFloat() * 0.028f;
+                    snowDrift[i] = 0.015f + rnd.nextFloat() * 0.012f;
+                    snowAlpha[i] = 0.50f + rnd.nextFloat() * 0.24f;
+                    snowTint[i] = 0x00E6F5FF;
+                } else {
+                    // Foreground large detailed crystalline snowflakes
+                    snowSize[i] = 8.4f + rnd.nextFloat() * 4.2f;
+                    snowSpeedY[i] = 0.082f + rnd.nextFloat() * 0.038f;
+                    snowDrift[i] = 0.020f + rnd.nextFloat() * 0.015f;
+                    snowAlpha[i] = 0.62f + rnd.nextFloat() * 0.26f;
+                    snowTint[i] = 0x00FFFFFF;
+                }
+            }
+        }
+    }
+
+    private static void renderWinterBackground(GuiGraphics graphics) {
+        ensureWinterAssets();
+        initWinterParticles();
+
+        long nowNs = System.nanoTime();
+        float dt = winterLastNs == 0L ? 0.016f : Math.min(0.05f, (nowNs - winterLastNs) / 1_000_000_000f);
+        winterLastNs = nowNs;
+        winterTime += dt;
+
+        int gw = graphics.guiWidth();
+        int gh = graphics.guiHeight();
+        if (gw <= 0 || gh <= 0) return;
+
+        // 1. Deep winter arctic night sky gradient
+        int midY = (int) (gh * 0.56f);
+        graphics.fillGradient(0, 0, gw, midY, 0xFF040914, 0xFF0A1B34);
+        graphics.fillGradient(0, midY, gw, gh, 0xFF0A1B34, 0xFF132E50);
+
+        // 2. Drifting Aurora Borealis ribbons in the upper sky (512x256 high-res smooth)
+        if (winterAuroraReady) {
+            float sway1 = (float) Math.sin(winterTime * 0.22f) * gw * 0.08f;
+            float sway2 = (float) Math.cos(winterTime * 0.17f + 1.2f) * gw * 0.07f;
+            int aW = (int) (gw * 1.20f);
+            int aH = (int) (gh * 0.46f);
+            graphics.blit(RenderPipelines.GUI_TEXTURED, WINTER_AURORA_ID,
+                (int) (-gw * 0.10f + sway1), (int) (-gh * 0.05f),
+                0f, 0f, aW, aH, 512, 256, 512, 256, 0x2A38D8FF);
+            graphics.blit(RenderPipelines.GUI_TEXTURED, WINTER_AURORA_ID,
+                (int) (-gw * 0.08f + sway2), (int) (gh * 0.03f),
+                0f, 0f, aW, (int) (aH * 0.85f), 512, 256, 512, 256, 0x2058E8C8);
+        }
+
+        // 3. Twinkling winter stars (soft circular starlight)
+        for (int i = 0; i < STAR_COUNT; i++) {
+            float twinkle = 0.28f + 0.72f * (0.5f + 0.5f * (float) Math.sin(winterTime * starSpeed[i] + starPhase[i]));
+            int alpha = Math.round(twinkle * 185f);
+            int sx = Math.round(starX[i] * gw);
+            int sy = Math.round(starY[i] * gh);
+            int s = starSize[i] > 1.3f ? 3 : 2;
+            int col = (alpha << 24) | ((i & 1) == 0 ? 0x00E4F4FF : 0x00FFFFFF);
+            if (winterSnowReady) {
+                graphics.blit(RenderPipelines.GUI_TEXTURED, WINTER_SNOW_ID,
+                    sx - s / 2, sy - s / 2, 0f, 0f, s, s, 64, 64, 64, 64, col);
+            } else {
+                graphics.fill(sx, sy, sx + 1, sy + 1, col);
+            }
+        }
+
+        // 4. Radiant glowing RaveX logo (ravexv2.png) with silky sub-pixel floating + silhouette Gaussian bloom
+        float bob = (float) Math.sin(winterTime * 0.90f) * 3.8f;
+        float glowPulse = 0.68f + 0.32f * (0.5f + 0.5f * (float) Math.sin(winterTime * 1.65f));
+        int logoDrawH = Math.max(96, Math.min(230, Math.round(gh * 0.45f)));
+        int logoDrawW = Math.max(1, Math.round(logoDrawH * (winterLogoW / (float) Math.max(1, winterLogoH))));
+        int logoX = (gw - logoDrawW) / 2;
+        int logoY = Math.round((gh - logoDrawH) * 0.47f);
+
+        var pose = graphics.pose();
+        pose.pushMatrix();
+        pose.translate(0.0f, bob);
+
+        if (winterHaloReady) {
+            int haloSz = Math.round(Math.max(logoDrawW, logoDrawH) * (1.85f + 0.14f * glowPulse));
+            int haloX = (gw - haloSz) / 2;
+            int haloY = logoY + (logoDrawH - haloSz) / 2;
+            int haloA = Math.round((0.28f + 0.14f * glowPulse) * 255f);
+            graphics.blit(RenderPipelines.GUI_TEXTURED, WINTER_HALO_ID,
+                haloX, haloY, 0f, 0f, haloSz, haloSz, 256, 256, 256, 256, (haloA << 24) | 0x0038B6FF);
+        }
+
+        if (winterLogoGlowReady) {
+            float logoScale = logoDrawH / (float) Math.max(1, winterLogoH);
+            int padGui = Math.round(WINTER_GLOW_PAD * logoScale);
+            int glowDrawW = logoDrawW + padGui * 2;
+            int glowDrawH = logoDrawH + padGui * 2;
+            int glowX = logoX - padGui;
+            int glowY = logoY - padGui;
+            int glowA = Math.round(glowPulse * 235f);
+            graphics.blit(RenderPipelines.GUI_TEXTURED, WINTER_LOGO_GLOW_ID,
+                glowX, glowY, 0f, 0f, glowDrawW, glowDrawH,
+                winterGlowW, winterGlowH, winterGlowW, winterGlowH, (glowA << 24) | 0x00FFFFFF);
+        }
+
+        if (winterLogoReady) {
+            graphics.blit(RenderPipelines.GUI_TEXTURED, WINTER_LOGO_ID,
+                logoX, logoY, 0f, 0f, logoDrawW, logoDrawH,
+                winterLogoW, winterLogoH, winterLogoW, winterLogoH, 0xFFFFFFFF);
+        }
+
+        pose.popMatrix();
+
+        // 5. Multi-layer parallax snowfall (sub-pixel smooth, rotating 128x128 ice crystals for 2K/4K)
+        float windBase = 0.012f * (float) Math.sin(winterTime * 0.35f);
+        for (int i = 0; i < SNOW_COUNT; i++) {
+            snowY[i] += snowSpeedY[i] * dt;
+            snowX[i] += (windBase + (float) Math.sin(winterTime * 1.4f + snowPhase[i]) * snowDrift[i]) * dt;
+            snowAngle[i] += snowSpin[i] * dt;
+            if (snowY[i] > 1.05f) {
+                snowY[i] = -0.05f;
+                snowX[i] = (snowX[i] + 0.37f) % 1.0f;
+            }
+            if (snowX[i] < -0.05f) snowX[i] += 1.10f;
+            else if (snowX[i] > 1.05f) snowX[i] -= 1.10f;
+
+            float cx = snowX[i] * gw;
+            float cy = snowY[i] * gh;
+            float sz = snowSize[i];
+            int a = Math.max(0, Math.min(255, Math.round(snowAlpha[i] * 255f)));
+            int col = (a << 24) | snowTint[i];
+            boolean useCrystal = i >= 55 && winterCrystalReady;
+
+            if (useCrystal || winterSnowReady) {
+                float sc = sz / 16f;
+                pose.pushMatrix();
+                pose.translate(cx, cy);
+                if (useCrystal) {
+                    pose.rotate(snowAngle[i]);
+                }
+                pose.scale(sc, sc);
+                if (useCrystal) {
+                    graphics.blit(RenderPipelines.GUI_TEXTURED, WINTER_CRYSTAL_ID,
+                        -8, -8, 0f, 0f, 16, 16, 128, 128, 128, 128, col);
+                } else {
+                    graphics.blit(RenderPipelines.GUI_TEXTURED, WINTER_SNOW_ID,
+                        -8, -8, 0f, 0f, 16, 16, 64, 64, 64, 64, col);
+                }
+                pose.popMatrix();
+            } else {
+                int isz = Math.max(2, Math.round(sz));
+                int fx = Math.round(cx) - isz / 2;
+                int fy = Math.round(cy) - isz / 2;
+                graphics.fill(fx, fy, fx + isz, fy + isz, col);
+            }
+        }
+
+        // 6. Smooth bottom frost mist gradient (no stepped lines)
+        graphics.fillGradient(0, (int) (gh * 0.72f), gw, gh, 0x000A1D36, 0x660B2240);
     }
 
     private static void refreshCustomGifs(boolean force) {

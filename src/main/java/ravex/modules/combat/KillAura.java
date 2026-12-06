@@ -54,9 +54,9 @@ public class KillAura {
 
     @Parameter(name = "Target ESP", visible = "advanced")
     public boolean targetEsp = true;
-    @Parameter(name = "ESP Mode", modes = {"RaveXV1", "Circle", "Square"}, visible = "advanced")
+    @Parameter(name = "ESP Mode", modes = {"RaveXV1", "Circle", "Square"}, visible = "advanced&&targetEsp")
     public String targetEspMode = "Circle";
-    @Parameter(name = "ESP Color", color = true, visible = "advanced")
+    @Parameter(name = "ESP Color", color = true, visible = "advanced&&targetEsp")
     public int targetEspColor = 0xFF40A9F8;
 
     @Parameter(name = "ThroughWalls", visible = "advanced")
@@ -132,9 +132,24 @@ public class KillAura {
         return silentRotation.hasRotation;
     }
 
+    private boolean anglesUpdatedThisTick = false;
+    private net.minecraft.world.entity.LivingEntity lastAngleTarget = null;
+    private float lastCalcYaw = 0f;
+    private float lastCalcPitch = 0f;
+    private long critWaitStartMs = 0L;
+
     public void onEnable() {
         var mc = MinecraftWrapper.getWrapper();
-        if (mc.getPlayer() != null) serverSprinting = PlayerUtility.isSprinting(mc.getPlayer());
+        if (mc.getPlayer() != null) {
+            serverSprinting = PlayerUtility.isSprinting(mc.getPlayer());
+            prevYaw = RotationUtility.normalizeYaw(mc.getPlayer().getYRot());
+            prevPitch = mc.getPlayer().getXRot();
+            lastCalcYaw = prevYaw;
+            lastCalcPitch = prevPitch;
+        }
+        anglesUpdatedThisTick = false;
+        lastAngleTarget = null;
+        critWaitStartMs = 0L;
     }
 
     @Subscribe
@@ -154,6 +169,11 @@ public class KillAura {
         currentTarget = null;
         prevYaw = 0;
         prevPitch = 0;
+        anglesUpdatedThisTick = false;
+        lastAngleTarget = null;
+        lastCalcYaw = 0f;
+        lastCalcPitch = 0f;
+        critWaitStartMs = 0L;
         sprintResetTicks = 0;
         airTicks = 0;
         predictedFall = 0.0;
@@ -166,6 +186,8 @@ public class KillAura {
     public static void onPreTick() {
         KillAura ka = Modules.get(KillAura.class);
         if (ka == null || !Modules.enabled(KillAura.class)) return;
+        ka.anglesUpdatedThisTick = false;
+        ka.lastAngleTarget = null;
         var mc = MinecraftWrapper.getWrapper();
         if (mc.getPlayer() == null || mc.getLevel() == null) return;
 
@@ -266,6 +288,10 @@ public class KillAura {
         float[] freshAngles = ka.calculateAngles(mc, target);
         float freshYaw   = freshAngles[0];
         float freshPitch = RotationUtility.clampPitch(freshAngles[1]);
+        ka.lastCalcYaw = freshYaw;
+        ka.lastCalcPitch = freshPitch;
+        ka.lastAngleTarget = target;
+        ka.anglesUpdatedThisTick = true;
 
         silentRotation.set(freshYaw, freshPitch);
 
@@ -322,9 +348,17 @@ public class KillAura {
             }
         }
 
-        float[] angles = calculateAngles(mc, target);
-        float yaw   = angles[0];
-        float pitch = RotationUtility.clampPitch(angles[1]);
+        float yaw, pitch;
+        if (anglesUpdatedThisTick && target == lastAngleTarget) {
+            yaw = lastCalcYaw;
+            pitch = lastCalcPitch;
+        } else {
+            float[] angles = calculateAngles(mc, target);
+            yaw   = angles[0];
+            pitch = RotationUtility.clampPitch(angles[1]);
+        }
+        anglesUpdatedThisTick = false;
+        lastAngleTarget = null;
 
         silentRotation.set(yaw, pitch);
         if (freeLook) {
@@ -377,33 +411,46 @@ public class KillAura {
         return "HvH".equals(ka.mode);
     }
 
-    private static boolean canPerformCrit(KillAura ka, net.minecraft.client.player.LocalPlayer player) {
-        if (player.getAbilities().flying
+    private static boolean canCritInState(net.minecraft.client.player.LocalPlayer player) {
+        return !(player.getAbilities().flying
                 || player.isFallFlying()
                 || player.hasEffect(net.minecraft.world.effect.MobEffects.SLOW_FALLING)
                 || player.hasEffect(net.minecraft.world.effect.MobEffects.BLINDNESS)
                 || player.hasEffect(net.minecraft.world.effect.MobEffects.LEVITATION)
                 || player.isInWater() || player.isInLava()
-                || player.onClimbable() || player.isPassenger()) {
+                || player.onClimbable() || player.isPassenger());
+    }
+
+    private static boolean canPerformCrit(KillAura ka, net.minecraft.client.player.LocalPlayer player) {
+        if (!canCritInState(player)) {
             return false;
         }
         if (player.onGround()) return false;
 
         double velY = player.getDeltaMovement().y;
-        if (velY >= 0.0) return false;
-        if (player.fallDistance <= 0.0F) return false;
+        if (velY >= -0.02) return false;
 
         if (ka.minFall > 0.0) {
-            return velY < -0.02 && player.fallDistance >= ka.minFall;
+            return player.fallDistance >= ka.minFall;
         }
-        return velY < -0.02;
+        return player.fallDistance > 0.0F;
+    }
+
+    private static net.minecraft.world.phys.Vec3 centerAimPoint(net.minecraft.world.phys.Vec3 eyePos, net.minecraft.world.entity.LivingEntity target) {
+        var box = target.getBoundingBox();
+        double cx = (box.minX + box.maxX) * 0.5;
+        double minY = box.minY + Math.min(0.30, (box.maxY - box.minY) * 0.25);
+        double maxY = box.maxY - Math.min(0.20, (box.maxY - box.minY) * 0.20);
+        double cy = Math.clamp(eyePos.y, minY, Math.max(minY, maxY));
+        double cz = (box.minZ + box.maxZ) * 0.5;
+        return new net.minecraft.world.phys.Vec3(cx, cy, cz);
     }
 
     private static void tryAttack(KillAura ka, MinecraftWrapper mc, net.minecraft.world.entity.LivingEntity target, float yaw, float pitch) {
         var player = mc.getPlayer();
         if (player == null || target == null || EntityUtility.isDead(target)) return;
 
-        if (ka.pauseWhileEating && PlayerUtility.isUsingItem(player)) {
+        if (ka.pauseWhileEating && PlayerUtility.isUsingItem(player) && !Modules.enabled(ravex.modules.player.MultiTask.class)) {
             var stack = player.getUseItem();
             if (InventoryUtility.getFoodProperties(stack) != null || InventoryUtility.isPotion(stack) || InventoryUtility.isGoldenApple(stack) || InventoryUtility.isEnchantedGoldenApple(stack)) {
                 return;
@@ -422,38 +469,50 @@ public class KillAura {
         boolean speedHopping = speedActive && MoveUtility.isMoving();
         boolean jumpHeld = mc.getOptions().keyJump.isDown() || ka.autoJump || speedHopping;
         boolean isJumping = inAir || (jumpHeld && ka.groundJumpTicks <= 5);
-        boolean wantCrit = ka.smartCrits && (ka.onlyCritz || isJumping);
+        boolean critPossible = canCritInState(player);
+        boolean wantCrit = ka.smartCrits && critPossible && (ka.onlyCritz || isJumping);
 
         float attackScale = player.getAttackStrengthScale(0.5f);
-        if (target.hurtTime > 2 && attackScale < 0.85f) return;
+        if (target.hurtTime > 4 && attackScale < 0.85f) return;
 
+        long now = System.currentTimeMillis();
         if (wantCrit) {
-            if (!canPerformCrit(ka, player)) return;
-            if (attackScale <= 0.90f) return;
+            if (!canPerformCrit(ka, player)) {
+                // Avoid soft-locking when jumping under a low 2-block ceiling if OnlyCritz is off
+                if (!ka.onlyCritz && attackScale >= 0.99f) {
+                    if (ka.critWaitStartMs == 0L) ka.critWaitStartMs = now;
+                    if (now - ka.critWaitStartMs < 420L) return;
+                } else {
+                    return;
+                }
+            } else {
+                ka.critWaitStartMs = 0L;
+                if (attackScale <= 0.90f) return;
+            }
         } else {
+            ka.critWaitStartMs = 0L;
             if (attackScale < (float) ka.cooldownThreshold) return;
         }
 
-        long now = System.currentTimeMillis();
-        if (now - ka.lastAttackTime < 50) return;
+        if (now - ka.lastAttackTime < 45) return;
 
         if (ka.mode.equals("Tracker")) {
-            var targetAimPos = target.position().add(0, target.getBbHeight() * 0.45, 0);
+            var targetAimPos = centerAimPoint(eyePos, target);
             float[] desired = RotationUtility.anglesTo(eyePos, targetAimPos);
             float yawDiff   = Math.abs(RotationUtility.normalizeYaw(yaw - desired[0]));
             float pitchDiff = Math.abs(pitch - desired[1]);
-            float maxDiffYaw = speedActive ? 38.0f : 22.0f;
-            float maxDiffPitch = speedActive ? 35.0f : 25.0f;
+            float maxDiffYaw = speedActive || dist < 1.8 ? 48.0f : 34.0f;
+            float maxDiffPitch = speedActive || dist < 1.8 ? 42.0f : 32.0f;
             if (yawDiff > maxDiffYaw || pitchDiff > maxDiffPitch) return;
         }
 
         if (ka.mode.equals("Snap2") && !hvh) {
-            var aimPos = target.position().add(0, target.getBbHeight() * 0.5, 0);
+            var aimPos = centerAimPoint(eyePos, target);
             float[] desired = RotationUtility.anglesTo(eyePos, aimPos);
             float yawDiff = Math.abs(RotationUtility.normalizeYaw(yaw - desired[0]));
             float pitchDiff = Math.abs(pitch - desired[1]);
-            double maxAllowedYaw = Math.max(ka.fov / 2.0, 40.0);
-            if (yawDiff > maxAllowedYaw || pitchDiff > 50.0f) return;
+            double maxAllowedYaw = Math.max(ka.fov / 2.0, 45.0);
+            if (yawDiff > maxAllowedYaw || pitchDiff > 55.0f) return;
         }
 
         if (ka.shieldBreaker && target instanceof net.minecraft.world.entity.player.Player targetPlayer && targetPlayer.isBlocking()) {
@@ -642,7 +701,7 @@ public class KillAura {
 
     private float[] calculateAngles(MinecraftWrapper mc, net.minecraft.world.entity.LivingEntity target) {
         if (prevYaw == 0f && prevPitch == 0f) {
-            prevYaw = mc.getPlayer().getYRot();
+            prevYaw = RotationUtility.normalizeYaw(mc.getPlayer().getYRot());
             prevPitch = mc.getPlayer().getXRot();
         }
 
@@ -650,8 +709,9 @@ public class KillAura {
 
         float yaw, pitch;
         if (mode.equals("Tracker")) {
-            var stomachPos = target.position().add(0, target.getBbHeight() * 0.45, 0);
-            float[] angles = RotationUtility.anglesTo(mc.getPlayer().getEyePosition(), stomachPos);
+            var eyePos = mc.getPlayer().getEyePosition();
+            var aimPos = centerAimPoint(eyePos, target);
+            float[] angles = RotationUtility.anglesTo(eyePos, aimPos);
             float targetYaw = angles[0];
             float targetPitch = angles[1];
 
@@ -659,25 +719,27 @@ public class KillAura {
             float diffPitch = targetPitch - prevPitch;
             float absDiffYaw = Math.abs(diffYaw);
 
-            float MAX_YAW_SPEED   = moving ? 85.0f : 40.0f;
-            float MAX_PITCH_SPEED = moving ? 45.0f : 25.0f;
+            double dist = Math.sqrt(target.getBoundingBox().distanceToSqr(eyePos));
+            float closeBoost = dist < 1.8 ? 1.45f : (dist < 2.6 ? 1.15f : 1.0f);
+            float MAX_YAW_SPEED   = (moving ? 115.0f : 65.0f) * closeBoost;
+            float MAX_PITCH_SPEED = (moving ? 65.0f : 40.0f) * closeBoost;
 
-            float tYaw   = Math.min(absDiffYaw / 60.0f, 1.0f);
-            float tPitch = Math.min(Math.abs(diffPitch) / 50.0f, 1.0f);
-            float speedYaw   = MAX_YAW_SPEED   * Math.max(0.35f, 1.5f * tYaw);
-            float speedPitch = MAX_PITCH_SPEED * Math.max(0.35f, 1.5f * tPitch);
+            float tYaw   = Math.min(absDiffYaw / 45.0f, 1.0f);
+            float tPitch = Math.min(Math.abs(diffPitch) / 40.0f, 1.0f);
+            float speedYaw   = MAX_YAW_SPEED   * Math.max(0.45f, 1.4f * tYaw);
+            float speedPitch = MAX_PITCH_SPEED * Math.max(0.45f, 1.4f * tPitch);
 
-            speedYaw   = Math.max(speedYaw,   moving ? 8.0f : 1.0f);
-            speedPitch = Math.max(speedPitch, moving ? 4.0f : 0.5f);
+            speedYaw   = Math.max(speedYaw,   moving ? 14.0f : 5.0f);
+            speedPitch = Math.max(speedPitch, moving ? 8.0f : 3.0f);
 
-            float jitterYaw   = (float) (Math.random() * 0.4 - 0.2);
-            float jitterPitch = (float) (Math.random() * 0.3 - 0.15);
+            float jitterYaw   = absDiffYaw < 3.0f ? 0f : (float) (Math.random() * 0.3 - 0.15);
+            float jitterPitch = Math.abs(diffPitch) < 2.5f ? 0f : (float) (Math.random() * 0.25 - 0.125);
 
             float stepYaw   = Math.max(-speedYaw,   Math.min(speedYaw,   diffYaw))   + jitterYaw;
             float stepPitch = Math.max(-speedPitch, Math.min(speedPitch, diffPitch)) + jitterPitch;
 
-            yaw = prevYaw + stepYaw;
-            pitch = prevPitch + stepPitch;
+            yaw = RotationUtility.normalizeYaw(prevYaw + stepYaw);
+            pitch = RotationUtility.clampPitch(prevPitch + stepPitch);
         } else if (mode.equals("Snap")) {
             var chestPos = target.position().add(0, target.getBbHeight() * 0.65, 0);
             float[] angles = RotationUtility.anglesTo(mc.getPlayer().getEyePosition(), chestPos);
@@ -740,9 +802,9 @@ public class KillAura {
             pitch = angles[1];
         }
 
-        prevYaw = yaw;
-        prevPitch = pitch;
-        return new float[]{yaw, pitch};
+        prevYaw = RotationUtility.normalizeYaw(yaw);
+        prevPitch = RotationUtility.clampPitch(pitch);
+        return new float[]{prevYaw, prevPitch};
     }
 
     private net.minecraft.world.phys.Vec3 getLegitHitboxPoint(net.minecraft.world.entity.LivingEntity target) {
@@ -808,40 +870,75 @@ public class KillAura {
 
         var eyePos = player.getEyePosition();
         var lookVec = RotationUtility.getLookVector(yaw, pitch);
-        var endPos = eyePos.add(lookVec.scale(reach + 0.5));
-        boolean fastMove = Modules.enabled(Speed.class) || player.getDeltaMovement().horizontalDistance() > 0.15;
-        double inflate = lenient ? 0.35 : (fastMove ? 0.20 : 0.10);
+        var endPos = eyePos.add(lookVec.scale(reach + 0.6));
+        boolean alternative = "Alternative".equals(rayTraceMode);
+        boolean fastMove = Modules.enabled(Speed.class) || player.getDeltaMovement().horizontalDistance() > 0.12
+            || target.getDeltaMovement().horizontalDistance() > 0.12;
+        double inflate = alternative ? 0.35 : (fastMove ? 0.26 : 0.16);
 
         var currentBox = target.getBoundingBox().inflate(inflate);
         if (currentBox.contains(eyePos)) return true;
         if (currentBox.clip(eyePos, endPos).isPresent()) return true;
 
-        var prevBox = target.getBoundingBox().move(target.xOld - target.getX(), target.yOld - target.getY(), target.zOld - target.getZ()).inflate(inflate + 0.05);
+        var prevBox = target.getBoundingBox().move(target.xOld - target.getX(), target.yOld - target.getY(), target.zOld - target.getZ()).inflate(inflate + 0.06);
         if (prevBox.contains(eyePos) || prevBox.clip(eyePos, endPos).isPresent()) return true;
 
-        if (fastMove) {
-            var mobVel = target.getDeltaMovement();
-            var nextBox = target.getBoundingBox().move(mobVel.x, mobVel.y, mobVel.z).inflate(inflate + 0.05);
+        var mobVel = target.getDeltaMovement();
+        if (fastMove || mobVel.lengthSqr() > 0.002) {
+            var nextBox = target.getBoundingBox().move(mobVel.x, mobVel.y, mobVel.z).inflate(inflate + 0.08);
             if (nextBox.contains(eyePos) || nextBox.clip(eyePos, endPos).isPresent()) return true;
         }
 
-        if (lenient) {
-            var center = target.position().add(0, target.getBbHeight() * 0.5, 0);
-            float[] toCenter = RotationUtility.anglesTo(eyePos, center);
-            float dyaw = Math.abs(RotationUtility.normalizeYaw(yaw - toCenter[0]));
-            float dpitch = Math.abs(pitch - toCenter[1]);
-            if (dyaw <= 60.0f && dpitch <= 60.0f) return true;
+        // At very close range or in Alternative mode, check angular cone to target center
+        double dist = Math.sqrt(target.getBoundingBox().distanceToSqr(eyePos));
+        if (alternative || dist < 1.8) {
+            var aimPt = centerAimPoint(eyePos, target);
+            float[] toAim = RotationUtility.anglesTo(eyePos, aimPt);
+            float dyaw = Math.abs(RotationUtility.normalizeYaw(yaw - toAim[0]));
+            float dpitch = Math.abs(pitch - toAim[1]);
+            float maxCone = alternative ? 36.0f : 28.0f;
+            if (dyaw <= maxCone && dpitch <= maxCone + 6.0f) return true;
         }
 
         return false;
     }
 
+    private net.minecraft.world.entity.Entity espLastTarget = null;
+    private float espAppear = 0f;
+    private long espLastNanos = 0L;
+
     public void render(Matrix4f modelViewMatrix, net.minecraft.client.Camera camera, float tickDelta) {
         var mc = MinecraftWrapper.getWrapper();
         if (mc.getPlayer() == null) return;
 
-        var target = currentTarget;
-        if (target == null || EntityUtility.isDead(target)) return;
+        long now = System.nanoTime();
+        float dt = espLastNanos == 0L ? (1f / 60f) : Math.min(0.05f, (now - espLastNanos) / 1_000_000_000f);
+        espLastNanos = now;
+
+        var activeTarget = (currentTarget != null && !EntityUtility.isDead(currentTarget)) ? currentTarget : null;
+        if (activeTarget != null) {
+            if (espLastTarget != activeTarget) {
+                espLastTarget = activeTarget;
+                espAppear = 0f;
+            }
+            espAppear += (1f - espAppear) * (1f - (float) Math.exp(-dt * 14f));
+            if (espAppear > 0.995f) espAppear = 1f;
+        } else {
+            espAppear += (0f - espAppear) * (1f - (float) Math.exp(-dt * 16f));
+            if (espAppear < 0.015f) {
+                espAppear = 0f;
+                espLastTarget = null;
+                return;
+            }
+        }
+
+        var target = espLastTarget;
+        if (target == null || target.isRemoved()) {
+            espLastTarget = null;
+            espAppear = 0f;
+            return;
+        }
+        float easedAppear = espAppear * espAppear * (3f - 2f * espAppear);
 
         if (targetEspMode.equals("RaveXV1")) {
             float progressVal = prevScanProgress + (scanProgress - prevScanProgress) * tickDelta;
@@ -853,7 +950,8 @@ public class KillAura {
                 targetEspColor,
                 progressVal,
                 rotation,
-                tickDelta
+                tickDelta,
+                easedAppear
             );
         } else if (targetEspMode.equals("Circle")) {
             ravex.utility.render.Render3DUtility.renderCircleESP(
@@ -863,7 +961,8 @@ public class KillAura {
                 targetEspColor,
                 circleStep,
                 prevCircleStep,
-                tickDelta
+                tickDelta,
+                easedAppear
             );
         } else if (targetEspMode.equals("Square")) {
             float squareRot = prevSquareAngle + (squareAngle - prevSquareAngle) * tickDelta;
@@ -873,7 +972,8 @@ public class KillAura {
                 target,
                 targetEspColor,
                 squareRot,
-                tickDelta
+                tickDelta,
+                easedAppear
             );
         }
     }

@@ -6,6 +6,13 @@ import ravex.modules.annotations.Parameter;
 public class ClickGui {
     @Parameter(name = "Background")
     public boolean drawBackground = true;
+    @Parameter(name = "AcrylicBlur")
+    public boolean acrylicBlur = true;
+
+    public static boolean isAcrylicBlurEnabled() {
+        ClickGui cg = ravex.manager.ModuleManager.get(ClickGui.class);
+        return cg == null || cg.acrylicBlur;
+    }
     @Parameter(name = "ColorMode", modes = {"Static", "Fade", "Rainbow", "DoubleColor"})
     public String colorMode = "Static";
     @Parameter(name = "Speed", min = 2, max = 54, step = 1)
@@ -25,7 +32,7 @@ public class ClickGui {
     @Parameter(name = "Outlines")
     public boolean outlines = true;
     @Parameter(name = "OutlineColor", color = true, visible = "outlines")
-    public int outlineColor = 0xFFB8C4D8;
+    public int outlineColor = 0xFF40A9F8;
     @Parameter(name = "ButtonOutlines")
     public boolean buttonOutlines = true;
     @Parameter(name = "ButtonHeight", min = 8, max = 30, step = 1)

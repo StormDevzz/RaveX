@@ -23,6 +23,8 @@ public abstract class MixinCamera {
     @Shadow private float yRot;
     @Shadow private float xRot;
     @Shadow private net.minecraft.world.phys.Vec3 position;
+    @Shadow private float eyeHeight;
+    @Shadow private float eyeHeightOld;
 
     @Shadow protected abstract float getMaxZoom(float startingDistance);
     @Shadow protected abstract void setRotation(float yRot, float xRot);
@@ -90,43 +92,111 @@ public abstract class MixinCamera {
             this.setRotation(ravex.modules.world.ECFarmer.viewYaw, ravex.modules.world.ECFarmer.viewPitch);
         }
 
-        // smooth camera glide on teleports
+        // custom sneak camera animation + smooth camera glide on teleports
         boolean scriptOwned = Modules.enabled(FreeCam.class) || Modules.enabled(FreeLook.class)
                 || (Modules.enabled(ravex.modules.world.Scaffold.class)
                     && ravex.modules.world.Scaffold.noRotateView()
                     && ravex.modules.world.Scaffold.capturingView)
                 || (Modules.enabled(ravex.modules.world.ECFarmer.class)
                     && ravex.modules.world.ECFarmer.capturingView);
-        if (!scriptOwned && ravex.modules.render.Animations.smoothCamera()) {
+
+        long camNow = System.nanoTime();
+        float camDt = Math.min(0.05f, Math.max(0.0001f, (camNow - smoothLastNanos) / 1_000_000_000f));
+        smoothLastNanos = camNow;
+
+        double vanillaEyeH = this.eyeHeightOld + (this.eyeHeight - this.eyeHeightOld) * tickDelta;
+        double effectiveEyeH = vanillaEyeH;
+
+        if (!scriptOwned && focusedEntity != null && ravex.modules.render.Animations.sneakEnabled()) {
+            ravex.modules.render.Animations anim = Modules.get(ravex.modules.render.Animations.class);
+            double standingEye = focusedEntity.getDimensions(net.minecraft.world.entity.Pose.STANDING).eyeHeight();
+            double targetEye = focusedEntity.isCrouching()
+                ? Math.max(0.2, standingEye - anim.sneakDepth)
+                : focusedEntity.getEyeHeight();
+
+            if (Double.isNaN(customSneakEye) || sneakDim == null || !sneakDim.equals(area.dimension())) {
+                customSneakEye = vanillaEyeH;
+                customSneakVel = 0.0;
+                sneakDim = area.dimension();
+            } else {
+                String mode = anim.sneakMode != null ? anim.sneakMode : "Smooth";
+                double spd = Math.max(1.0, anim.sneakSpeed);
+                switch (mode) {
+                    case "Instant" -> {
+                        customSneakEye = targetEye;
+                        customSneakVel = 0.0;
+                    }
+                    case "Linear" -> {
+                        double maxStep = camDt * spd * 0.14;
+                        double diff = targetEye - customSneakEye;
+                        if (Math.abs(diff) <= maxStep) {
+                            customSneakEye = targetEye;
+                        } else {
+                            customSneakEye += Math.copySign(maxStep, diff);
+                        }
+                        customSneakVel = 0.0;
+                    }
+                    case "Spring" -> {
+                        double omega = spd * 1.45;
+                        double zeta = 0.68;
+                        double acc = omega * omega * (targetEye - customSneakEye) - 2.0 * zeta * omega * customSneakVel;
+                        customSneakVel += acc * camDt;
+                        customSneakEye += customSneakVel * camDt;
+                        if (Math.abs(targetEye - customSneakEye) < 0.0004 && Math.abs(customSneakVel) < 0.001) {
+                            customSneakEye = targetEye;
+                            customSneakVel = 0.0;
+                        }
+                    }
+                    default -> {
+                        double alpha = 1.0 - Math.exp(-camDt * spd);
+                        customSneakEye += (targetEye - customSneakEye) * alpha;
+                        if (Math.abs(targetEye - customSneakEye) < 0.0004) {
+                            customSneakEye = targetEye;
+                        }
+                        customSneakVel = 0.0;
+                    }
+                }
+            }
+
+            double deltaY = customSneakEye - vanillaEyeH;
+            if (Math.abs(deltaY) > 1e-6) {
+                this.setPosition(this.position.add(0.0, deltaY, 0.0));
+            }
+            effectiveEyeH = customSneakEye;
+        } else {
+            customSneakEye = Double.NaN;
+            customSneakVel = 0.0;
+            sneakDim = null;
+        }
+
+        if (!scriptOwned && ravex.modules.render.Animations.smoothCamera() && focusedEntity != null) {
             net.minecraft.world.phys.Vec3 desired = this.position;
-            // own clock, shared deltaTime is consumed first
-            long now = System.nanoTime();
-            float dt = Math.min(50f, (now - smoothLastNanos) / 1_000_000f) / 1000f;
-            smoothLastNanos = now;
-            // dimension hop: snap instead of gliding
+            double baseX = focusedEntity.xo + (focusedEntity.getX() - focusedEntity.xo) * tickDelta;
+            double baseY = focusedEntity.yo + (focusedEntity.getY() - focusedEntity.yo) * tickDelta;
+            double baseZ = focusedEntity.zo + (focusedEntity.getZ() - focusedEntity.zo) * tickDelta;
+            net.minecraft.world.phys.Vec3 basePos = new net.minecraft.world.phys.Vec3(baseX, baseY, baseZ);
+            // Use the exact smoothed camera eye height (vanilla or custom Sneak) so crouching never causes a vertical jump/jitter,
+            // and separate the 3rd-person orbit arm so rotating the camera never lags.
+            net.minecraft.world.phys.Vec3 eyePos = new net.minecraft.world.phys.Vec3(baseX, baseY + effectiveEyeH, baseZ);
+            net.minecraft.world.phys.Vec3 orbitOffset = desired.subtract(eyePos);
+
             if (smoothCamPos == null || smoothDim == null || !smoothDim.equals(area.dimension())) {
-                smoothCamPos = desired;
+                smoothCamPos = basePos;
                 smoothDim = area.dimension();
             } else {
-                double dist = smoothCamPos.distanceTo(desired);
-                // snap on teleport, small hops still glide
-                if (dist > 48.0) {
-                    smoothCamPos = desired;
-                } else if (dist < 0.004) {
-                    smoothCamPos = desired;
+                double dist = smoothCamPos.distanceTo(basePos);
+                if (dist > 48.0 || dist < 0.0005) {
+                    smoothCamPos = basePos;
                 } else {
-                    // short distances follow fast, teleports glide long
-                    double speed = Math.max(6.0, Math.min(55.0, 55.0 / (1.0 + dist)));
-                    float alpha = (float) (1.0 - Math.exp(-dt * speed));
-                    smoothCamPos = smoothCamPos.lerp(desired, alpha);
-                    if (smoothCamPos.distanceTo(desired) < 0.01) smoothCamPos = desired;
-                    this.setPosition(smoothCamPos);
+                    double speed = dist > 2.0 ? Math.max(8.0, 26.0 / (1.0 + dist * 0.35)) : 24.0;
+                    double alpha = 1.0 - Math.exp(-camDt * speed);
+                    smoothCamPos = smoothCamPos.lerp(basePos, alpha);
                 }
+                this.setPosition(smoothCamPos.add(0.0, effectiveEyeH, 0.0).add(orbitOffset));
             }
         } else {
             smoothCamPos = null;
             smoothDim = null;
-            smoothLastNanos = System.nanoTime();
         }
     }
 
@@ -142,6 +212,9 @@ public abstract class MixinCamera {
     private net.minecraft.world.phys.Vec3 smoothCamPos;
     private net.minecraft.resources.ResourceKey<net.minecraft.world.level.Level> smoothDim = null;
     private long smoothLastNanos = System.nanoTime();
+    private double customSneakEye = Double.NaN;
+    private double customSneakVel = 0.0;
+    private net.minecraft.resources.ResourceKey<net.minecraft.world.level.Level> sneakDim = null;
 
     @Inject(method = "getMaxZoom", at = @At("HEAD"), cancellable = true)
     private void onGetMaxZoom(float startingDistance, CallbackInfoReturnable<Float> cir) {

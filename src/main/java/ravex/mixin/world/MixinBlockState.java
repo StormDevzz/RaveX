@@ -24,22 +24,26 @@ public class MixinBlockState {
             if (context instanceof net.minecraft.world.phys.shapes.EntityCollisionContext ecc) {
                 if (ecc.getEntity() != null && ecc.getEntity() == MinecraftWrapper.getInstance().player) {
                     BlockBehaviour.BlockStateBase self = (BlockBehaviour.BlockStateBase)(Object)this;
-                    boolean bypassWater = Modules.get(LiquidControl.class).water;
-                    boolean bypassLava = Modules.get(LiquidControl.class).lava;
-                    boolean bypassOthers = Modules.get(LiquidControl.class).others;
+                    boolean bypassWater = Modules.get(LiquidControl.class).water
+                            && Modules.get(LiquidControl.class).waterCollision;
+                    boolean bypassLava = Modules.get(LiquidControl.class).lava
+                            && Modules.get(LiquidControl.class).lavaCollision;
+                    boolean bypassOthers = Modules.get(LiquidControl.class).others
+                            && Modules.get(LiquidControl.class).othersCollision;
 
                     net.minecraft.world.level.material.FluidState fluid = self.getFluidState();
                     if (!fluid.isEmpty()) {
+                        LiquidControl lc = Modules.get(LiquidControl.class);
                         if (fluid.is(net.minecraft.tags.FluidTags.WATER) && bypassWater) {
-                            cir.setReturnValue(Shapes.empty());
+                            cir.setReturnValue(ravexCollisionShape(lc.waterMode, lc.surfaceHeight));
                             return;
                         }
                         if (fluid.is(net.minecraft.tags.FluidTags.LAVA) && bypassLava) {
-                            cir.setReturnValue(Shapes.empty());
+                            cir.setReturnValue(ravexCollisionShape(lc.lavaMode, lc.surfaceHeight));
                             return;
                         }
                         if (bypassOthers) {
-                            cir.setReturnValue(Shapes.empty());
+                            cir.setReturnValue(ravexCollisionShape(lc.othersMode, lc.surfaceHeight));
                             return;
                         }
                     }
@@ -62,6 +66,17 @@ public class MixinBlockState {
                 cir.setReturnValue(Shapes.block());
             }
         }
+    }
+
+    private static VoxelShape ravexCollisionShape(String mode, double surfaceHeight) {
+        if ("Solid".equals(mode)) {
+            return Shapes.block();
+        }
+        if ("Surface".equals(mode)) {
+            double h = Math.max(0.0, Math.min(1.0, surfaceHeight));
+            return Shapes.box(0.0, h, 0.0, 1.0, 1.0, 1.0);
+        }
+        return Shapes.empty();
     }
 
     @Inject(method = "getRenderShape", at = @At("HEAD"), cancellable = true)

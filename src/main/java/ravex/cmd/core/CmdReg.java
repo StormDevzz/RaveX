@@ -48,7 +48,7 @@ public class CmdReg {
         }
         var mc = MinecraftWrapper.getWrapper();
         if (mc.getPlayer() != null) {
-            mc.getPlayer().displayClientMessage(Component.literal(text), false);
+            mc.getPlayer().displayClientMessage(ravex.utility.client.ClientAlertUtility.formatChatComponent(text), false);
         }
     }
 
@@ -76,5 +76,11 @@ public class CmdReg {
         INSTANCE.register(new ravex.cmd.cmds.NbtCmd());
         INSTANCE.register(new ravex.cmd.cmds.ClipCmd());
         INSTANCE.register(new ravex.cmd.cmds.VClipCmd());
+        INSTANCE.register(new ravex.cmd.cmds.DropCmd());
+        INSTANCE.register(new ravex.cmd.cmds.PingCmd());
+        INSTANCE.register(new ravex.cmd.cmds.UptimeCmd());
+        INSTANCE.register(new ravex.cmd.cmds.XrayCmd());
+        INSTANCE.register(new ravex.cmd.cmds.ConnectCmd());
+        INSTANCE.register(new ravex.cmd.cmds.WebsiteCmd());
     }
 }

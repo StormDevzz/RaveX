@@ -9,6 +9,7 @@ import ravex.modules.client.Hud;
 import ravex.modules.client.ClickGui;
 import ravex.gui.clickgui.ParameterElement;
 import ravex.utility.render.FontRenderUtility;
+import ravex.utility.render.KawaseBlur;
 import ravex.utility.render.Render2DUtility;
 import ravex.utility.render.TextureLoaderUtility;
 import ravex.utility.render.animate.AnimationUtility;
@@ -139,9 +140,10 @@ public class HudPanel {
         int headerH = HEADER_H;
         int rowH = getRowH();
         int totalRows = getContentHeight();
-        int ph = headerH + totalRows + 4;
-        if (targetY + ph > screenH) targetY = screenH - ph - 4;
-        if (targetY < 0) targetY = 4;
+        int maxPh = Math.max(headerH + 40, screenH - 26);
+        int ph = Math.min(headerH + totalRows + 4, maxPh);
+        if (targetY + ph > screenH - 18) targetY = Math.max(4, screenH - ph - 18);
+        if (targetY < 4) targetY = 4;
 
         long animNanos = System.nanoTime();
         float animDt = Math.min(50f, (animNanos - lastAnimNanos) / 1_000_000f);
@@ -220,12 +222,15 @@ public class HudPanel {
             g.pose().translate(-centerX, -centerY);
         }
 
-        int bodyColor = ColorUtility.withAlpha(ColorUtility.PANEL_BODY_END, pAlpha);
-        Render2DUtility.drawRound(g, px, py, pw, ph, cornerRadius, bodyColor);
+        boolean blurred = Hud.isAcrylicBlurEnabled()
+            && KawaseBlur.drawAcrylic(g, px, py, pw, ph, cornerRadius, animAlpha);
+        int tintAlpha = blurred ? Math.max((int) (54f * animAlpha), Math.round(pAlpha * 0.64f)) : pAlpha;
+        int bodyColor = ColorUtility.withAlpha(ColorUtility.PANEL_BODY_END, tintAlpha);
+        KawaseBlur.drawRoundedSolid(g, px, py, pw, ph, cornerRadius, bodyColor);
 
         if (ModuleManager.get(ClickGui.class).outlines) {
             int borderColor = ColorUtility.applyAlpha(ModuleManager.get(ClickGui.class).outlineColor, animAlpha);
-            Render2DUtility.drawSmoothRoundOutline(g, px, py, pw, ph, cornerRadius, 1, borderColor);
+            KawaseBlur.drawRoundedOutline(g, px, py, pw, ph, cornerRadius, 1.0f, borderColor);
         }
 
         boolean headerHov = mx >= px && mx <= px + pw && my >= py && my <= py + headerH;
@@ -259,6 +264,13 @@ public class HudPanel {
         }
 
         int cy = py + headerH + 2;
+        int clipBottom = py + ph - 2;
+        // GuiGraphics.enableScissor transforms only 2 corners and collapses when the pose matrix is rotated,
+        // so only scissor when settled (!hasTransform) and overflow exists; while tilting, stop drawing at clipBottom.
+        boolean useListScissor = !hasTransform && (headerH + totalRows + 4 > maxPh);
+        if (useListScissor) {
+            Render2DUtility.pushScissor(g, px, py + headerH, pw, Math.max(1, ph - headerH - 2));
+        }
         int drawn = 0;
         hoveredModule = null;
         int btnH = (int) ModuleManager.get(ClickGui.class).buttonHeight;
@@ -267,6 +279,7 @@ public class HudPanel {
         lastExpandNanos = nowNanos;
         float expandStep = 7f * expandDt;
         for (int i = modulePanelScroll; i < entries.size() && drawn < 30; i++) {
+            if (!useListScissor && cy + rowH > clipBottom + 2) break;
             HudModuleEntry entry = entries.get(i);
             Module hud = entry.getModule();
             boolean hovered = mx >= px + 2 && mx <= px + pw - 2 && my >= cy && my <= cy + btnH;
@@ -299,6 +312,9 @@ public class HudPanel {
                 }
                 float easedExpand = AnimationUtility.Easing.QUINT_OUT.apply(expandAnim);
                 int actualH = (int) (totalParamH * easedExpand);
+                if (!useListScissor && cy + actualH > clipBottom) {
+                    actualH = Math.max(0, clipBottom - cy);
+                }
                 if (actualH > 0) {
                     // the parameter block sits inside the row, same offsets as the click gui
                     int paramX = px + 5;
@@ -319,13 +335,17 @@ public class HudPanel {
                     float lastDelay = rowCount > 1 ? (rowCount - 1) * 0.06f : 0f;
                     float delayScale = lastDelay > 0.9f ? 0.9f / lastDelay : 1f;
                     float rowSpan = Math.max(0.1f, 1f - lastDelay * delayScale);
-                    Render2DUtility.pushScissor(g, paramX, paramY, paramW, actualH);
+                    boolean useParamScissor = !hasTransform;
+                    if (useParamScissor) {
+                        Render2DUtility.pushScissor(g, paramX, paramY, paramW, actualH);
+                    }
                     int pcy = paramY;
                     int rowIdx = 0;
                     for (ParameterElement pe : params) {
                         if (!pe.getParameter().isVisible()) continue;
                         int ph2 = pe.getHeight();
                         if (ph2 <= 0) continue;
+                        if (!useParamScissor && pcy + ph2 > paramY + actualH + 2) break;
                         float delay = rowIdx * 0.06f * delayScale;
                         float rowT = AnimationUtility.clamp((expandAnim - delay) / rowSpan, 0f, 1f);
                         float rowEased = AnimationUtility.Easing.QUINT_OUT.apply(rowT);
@@ -334,10 +354,15 @@ public class HudPanel {
                         pcy += ph2;
                         rowIdx++;
                     }
-                    Render2DUtility.popScissor(g);
+                    if (useParamScissor) {
+                        Render2DUtility.popScissor(g);
+                    }
                     cy = paramY + actualH;
                 }
             }
+        }
+        if (useListScissor) {
+            Render2DUtility.popScissor(g);
         }
         if (modulePanelScroll > 0) {
             FontRenderUtility.drawString(g, "\u2191",
@@ -429,6 +454,16 @@ public class HudPanel {
                 }
             }
             return true;
+        }
+        return false;
+    }
+
+    public boolean wantsIbeamCursor(double mx, double my) {
+        for (HudModuleEntry entry : entries) {
+            if (!expandedModules.contains(entry.getModule())) continue;
+            for (ParameterElement pe : entry.getParamEntries()) {
+                if (pe.wantsIbeamCursor(mx, my)) return true;
+            }
         }
         return false;
     }

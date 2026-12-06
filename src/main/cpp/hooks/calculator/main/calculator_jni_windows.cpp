@@ -3,6 +3,7 @@
 #include <commctrl.h>
 #include <jni.h>
 #include "../../../common/include/jni_raii.hpp"
+#include "../../../common/include/win_acrylic.hpp"
 #include "calculator.hpp"
 #include <string>
 #include <vector>
@@ -395,49 +396,51 @@ static void paint_window(HWND hWnd) {
     PAINTSTRUCT ps;
     HDC dc = BeginPaint(hWnd, &ps);
 
-    HDC mem = CreateCompatibleDC(dc);
-    HBITMAP bmp = CreateCompatibleBitmap(dc, WIN_CX, WIN_CY);
-    HGDIOBJ old_bmp = SelectObject(mem, bmp);
+    ravex::win_acrylic::Surface surf(dc, WIN_CX, WIN_CY);
+    if (!surf.valid()) {
+        EndPaint(hWnd, &ps);
+        return;
+    }
+    HDC mem = surf.dc;
 
-    RECT full = {0, 0, WIN_CX, WIN_CY};
-    fill_rect(mem, full, CLR_BG);
+    // Background remains alpha=0 so Windows Acrylic Blur shines cleanly through.
 
-    RECT title = {0, 0, WIN_CX, TITLE_H};
-    gradient_fill_border(mem, title, CLR_TITLE_T, CLR_TITLE_B, CLR_TITLE_BRD);
+    // Translucent frosted title bar
+    surf.blend_rect(0, 0, WIN_CX, TITLE_H, RGB(0xe4, 0xec, 0xf4), 0x2c);
+    surf.blend_rect(0, TITLE_H - 1, WIN_CX, 1, CLR_TITLE_BRD, 0x70);
     if (g_title_icon) {
         DrawIconEx(mem, 8, (TITLE_H - 16) / 2, g_title_icon, 16, 16, 0, nullptr, DI_NORMAL);
     }
-    RECT title_text = {30, 0, WIN_CX - 90, TITLE_H};
-    draw_text(mem, title_text, L"Calculator", CLR_TITLE, g_title_font, DT_LEFT);
+    surf.draw_text(30, 0, WIN_CX - 120, TITLE_H, L"Calculator", CLR_TITLE, g_title_font, DT_LEFT);
 
     int capRight = WIN_CX - 2;
+    int capY = (TITLE_H - 20) / 2;
     draw_caption_button(mem, capRight - CAP_CLOSE_W, CAP_CLOSE, g_hover_cap == CAP_CLOSE);
+    surf.mark_opaque_rect(capRight - CAP_CLOSE_W, capY, CAP_CLOSE_W, 20);
     draw_caption_button(mem, capRight - CAP_CLOSE_W - CAP_BTN_W, CAP_MIN, g_hover_cap == CAP_MIN);
+    surf.mark_opaque_rect(capRight - CAP_CLOSE_W - CAP_BTN_W, capY, CAP_BTN_W, 20);
 
-    RECT menu = {0, TITLE_H, WIN_CX, TITLE_H + MENU_H};
-    fill_rect(mem, menu, CLR_MENU_BG);
-    HPEN line = CreatePen(PS_SOLID, 1, CLR_MENU_LINE);
-    HGDIOBJ old_pen = SelectObject(mem, line);
-    MoveToEx(mem, 0, TITLE_H + MENU_H - 1, nullptr);
-    LineTo(mem, WIN_CX, TITLE_H + MENU_H - 1);
-    SelectObject(mem, old_pen);
-    DeleteObject(line);
+    // Translucent frosted menu bar
+    surf.blend_rect(0, TITLE_H, WIN_CX, MENU_H, CLR_MENU_BG, 0x20);
+    surf.blend_rect(0, TITLE_H + MENU_H - 1, WIN_CX, 1, CLR_MENU_LINE, 0x60);
     const wchar_t* items[] = {L"View", L"Edit", L"Help"};
     int mx = 8;
     for (auto* item : items) {
-        RECT tr = {mx, TITLE_H, mx + 70, TITLE_H + MENU_H};
-        draw_text(mem, tr, item, CLR_MENU_TXT, g_menu_font, DT_LEFT);
+        surf.draw_text(mx, TITLE_H, 70, MENU_H, item, CLR_MENU_TXT, g_menu_font, DT_LEFT);
         mx += 48;
     }
 
+    // Crisp display box
     fill_rect(mem, g_display_rect, CLR_DISP_BG);
     HPEN disp_pen = CreatePen(PS_SOLID, 1, CLR_DISP_BRD);
-    old_pen = SelectObject(mem, disp_pen);
+    HGDIOBJ old_pen = SelectObject(mem, disp_pen);
     HGDIOBJ old_br = SelectObject(mem, GetStockObject(NULL_BRUSH));
     Rectangle(mem, g_display_rect.left, g_display_rect.top, g_display_rect.right, g_display_rect.bottom);
     SelectObject(mem, old_pen);
     SelectObject(mem, old_br);
     DeleteObject(disp_pen);
+    surf.mark_opaque_rect(g_display_rect.left, g_display_rect.top,
+        g_display_rect.right - g_display_rect.left, g_display_rect.bottom - g_display_rect.top);
 
     std::wstring expr = to_wide(g_expr);
     RECT expr_rc = g_display_rect;
@@ -453,9 +456,12 @@ static void paint_window(HWND hWnd) {
     }
     SelectObject(tmp, old_tmp);
     DeleteDC(tmp);
-    draw_text(mem, expr_rc, expr, CLR_DISP_TXT, g_disp_font, DT_RIGHT);
+    surf.draw_text(expr_rc.left, expr_rc.top, expr_rc.right - expr_rc.left, expr_rc.bottom - expr_rc.top,
+        expr, CLR_DISP_TXT, g_disp_font, DT_RIGHT);
 
-    draw_text(mem, g_preview_rect, to_wide(g_preview), CLR_PREVIEW, g_prev_font, DT_RIGHT);
+    surf.draw_text(g_preview_rect.left, g_preview_rect.top,
+        g_preview_rect.right - g_preview_rect.left, g_preview_rect.bottom - g_preview_rect.top,
+        to_wide(g_preview), CLR_PREVIEW, g_prev_font, DT_RIGHT);
 
     for (size_t i = 0; i < g_buttons.size(); i++) {
         const CalcButton& b = g_buttons[i];
@@ -465,18 +471,19 @@ static void paint_window(HWND hWnd) {
         bool is_eq = label == "=";
         bool is_c = label == "C";
 
-        COLORREF top = CLR_KEY_T, bottom = CLR_KEY_B, border = CLR_KEY_BRD;
-        if (b.fn) { top = CLR_FN_T; bottom = CLR_FN_B; border = CLR_FN_BRD; }
-        if (is_eq) { top = CLR_EQ_T; bottom = CLR_EQ_B; border = CLR_EQ_BRD; }
+        COLORREF top = CLR_KEY_T, bottom = CLR_KEY_B, border = RGB(0xb8, 0xc8, 0xd8);
+        if (b.fn) { top = CLR_FN_T; bottom = CLR_FN_B; border = RGB(0xb5, 0xc4, 0xd4); }
+        if (is_eq) { top = RGB(0x45, 0x8e, 0xc6); bottom = RGB(0x32, 0x72, 0xa4); border = RGB(0x2b, 0x62, 0x8e); }
         if (is_eq) {
-            if (pressed) { top = bottom = border = CLR_EQ_PRS; }
-            else if (hover) { top = bottom = border = CLR_EQ_HOV; }
+            if (pressed) { top = CLR_EQ_PRS; bottom = CLR_EQ_PRS; border = RGB(0x22, 0x50, 0x74); }
+            else if (hover) { top = RGB(0x55, 0x9e, 0xd6); bottom = RGB(0x3e, 0x82, 0xb8); border = RGB(0x34, 0x72, 0xa4); }
         } else {
-            if (hover) { top = CLR_HOV_T; bottom = CLR_HOV_B; border = CLR_HOV_BRD; }
-            if (pressed) { top = CLR_PRS_T; bottom = CLR_PRS_B; border = CLR_PRS_BRD; }
+            if (hover) { top = CLR_HOV_T; bottom = CLR_HOV_B; border = RGB(0x5a, 0x9c, 0xcf); }
+            if (pressed) { top = CLR_PRS_T; bottom = CLR_PRS_B; border = RGB(0x38, 0x76, 0xa6); }
         }
 
-        draw_key(mem, b.rc, top, bottom, border);
+        surf.draw_aa_round_key(b.rc.left, b.rc.top, b.rc.right - b.rc.left, b.rc.bottom - b.rc.top,
+            6.0f, top, bottom, border, is_eq ? 245 : 225, is_eq ? 235 : 185);
 
         COLORREF fg = CLR_KEY_TXT;
         if (b.fn) fg = CLR_FN_TXT;
@@ -484,23 +491,18 @@ static void paint_window(HWND hWnd) {
         if (is_eq) fg = CLR_EQ_TXT;
         RECT trect = b.rc;
         if (pressed) OffsetRect(&trect, 0, 1);
-        draw_text(mem, trect, b.label, fg, b.fn ? g_fn_font : g_btn_font, DT_CENTER);
+        surf.draw_text(trect.left, trect.top, trect.right - trect.left, trect.bottom - trect.top,
+            b.label, fg, b.fn ? g_fn_font : g_btn_font, DT_CENTER);
     }
 
-    draw_text(mem, g_history_label, L"History", CLR_MENU_TXT, g_menu_font, DT_LEFT);
+    surf.draw_text(g_history_label.left, g_history_label.top,
+        g_history_label.right - g_history_label.left, g_history_label.bottom - g_history_label.top,
+        L"History", CLR_MENU_TXT, g_menu_font, DT_LEFT);
 
-    // outer 1px frame, no window border
-    old_pen = SelectObject(mem, CreatePen(PS_SOLID, 1, CLR_TITLE_BRD));
-    old_br = SelectObject(mem, GetStockObject(NULL_BRUSH));
-    Rectangle(mem, 0, 0, WIN_CX, WIN_CY);
-    SelectObject(mem, old_pen);
-    SelectObject(mem, old_br);
-    DeleteObject(old_pen);
+    // outer 1px frame
+    surf.draw_border(0, 0, WIN_CX, WIN_CY, CLR_TITLE_BRD, 0xb8);
 
-    BitBlt(dc, 0, 0, WIN_CX, WIN_CY, mem, 0, 0, SRCCOPY);
-    SelectObject(mem, old_bmp);
-    DeleteObject(bmp);
-    DeleteDC(mem);
+    surf.blit_to(dc);
     EndPaint(hWnd, &ps);
 }
 
@@ -665,6 +667,7 @@ static void calc_thread() {
     if (g_main_wnd) {
         apply_app_icon(g_main_wnd);
         ShowWindow(g_main_wnd, SW_SHOW);
+        ravex::win_acrylic::apply(g_main_wnd, 0x3c, RGB(0xd8, 0xe6, 0xf5));
         SetForegroundWindow(g_main_wnd);
         UpdateWindow(g_main_wnd);
 

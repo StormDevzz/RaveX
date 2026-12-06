@@ -43,7 +43,7 @@ set_property(TARGET ravex_desktopgui PROPERTY CXX_STANDARD_REQUIRED ON)
 
 # #pragma comment(lib) is msvc only, link comctl32 here
 if(WIN32)
-    target_link_libraries(ravex_desktopgui PRIVATE comctl32 msimg32)
+    target_link_libraries(ravex_desktopgui PRIVATE comctl32 msimg32 dwmapi)
 endif()
 
 if(CMAKE_BUILD_TYPE STREQUAL "Release")

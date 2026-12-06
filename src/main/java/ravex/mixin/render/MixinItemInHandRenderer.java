@@ -117,6 +117,7 @@ public abstract class MixinItemInHandRenderer {
     )
     private InteractionHand ravex$captureSwingHand(InteractionHand hand) {
         capturedHand = hand;
+        ravex.utility.shaders.HandRenderState.set(hand);
         return hand;
     }
 

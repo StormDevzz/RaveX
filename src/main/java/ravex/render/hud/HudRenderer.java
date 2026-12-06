@@ -54,15 +54,30 @@ public final class HudRenderer {
     private double rotAnimX = 0, rotAnimY = 0, rotAnimZ = 0;
     private float rotAlpha = 0f;
     private long lastLabelTime = 0;
+    private float ambientFade = 0f;
+    private long lastAmbientNanos = System.nanoTime();
 
     private HudRenderer() {}
 
     public void render(GuiGraphics context, DeltaTracker tickCounter) {
         var mc = MinecraftWrapper.getWrapper();
+        // F1 hides the vanilla hud, skip our overlays too instead of drawing hidden work
+        if (mc.getOptions() != null && mc.getOptions().hideGui) return;
 
-        if (Modules.enabled(Ambient.class)) {
+
+
+        long ambientNow = System.nanoTime();
+        float ambientDt = Math.min(0.1f, (ambientNow - lastAmbientNanos) / 1_000_000_000f);
+        lastAmbientNanos = ambientNow;
+        float ambientTarget = Modules.enabled(Ambient.class) ? 1f : 0f;
+        ambientFade += (ambientTarget - ambientFade) * Math.min(1f, 9f * ambientDt);
+        if (ambientFade < 0.01f) ambientFade = 0f;
+        if (ambientFade > 0.01f) {
             int color = ModuleManager.get(Ambient.class).color;
-            Render2DUtility.drawRect(context, 0, 0, context.guiWidth(), context.guiHeight(), color);
+            int baseAlpha = (color >>> 24) & 0xFF;
+            int alpha = Math.round(baseAlpha * ambientFade);
+            int faded = (alpha << 24) | (color & 0x00FFFFFF);
+            Render2DUtility.drawRect(context, 0, 0, context.guiWidth(), context.guiHeight(), faded);
         }
 
         if (mc.getLevel() == null || mc.getPlayer() == null) {
@@ -105,18 +120,21 @@ public final class HudRenderer {
 
     private List<Entity> buildCandidates(MinecraftWrapper mc, boolean espEnabled, boolean nameTagsEnabled, boolean mobOwnerEnabled, boolean tracersEnabled, float pt, boolean firstPerson) {
         List<Entity> candidates = new ArrayList<>();
+        // nothing to draw, skip iterating every entity and every module lookup
+        if (!espEnabled && !nameTagsEnabled && !mobOwnerEnabled && !tracersEnabled) return candidates;
+
+        double baseMaxDist = ModuleManager.get(ESP.class).maxDistance;
+        if (nameTagsEnabled) baseMaxDist = Math.max(baseMaxDist, ModuleManager.get(NameTags.class).range);
+        if (tracersEnabled) baseMaxDist = Math.max(baseMaxDist, ModuleManager.get(Tracers.class).maxDistance);
+
         for (Entity target : mc.getLevel().entitiesForRendering()) {
             if (target == mc.getPlayer()) continue;
             if (target instanceof LivingEntity living && !living.isAlive()) continue;
 
             double dist = mc.getPlayer().distanceTo(target);
+            if (dist > baseMaxDist) continue;
 
-            double maxDist = ModuleManager.get(ESP.class).maxDistance;
-            if (nameTagsEnabled) maxDist = Math.max(maxDist, ModuleManager.get(NameTags.class).range);
-            if (tracersEnabled) maxDist = Math.max(maxDist, ModuleManager.get(Tracers.class).maxDistance);
-            if (dist > maxDist) continue;
-
-            if (firstPerson && dist < 1.2 && !nameTagsEnabled && !tracersEnabled) continue;
+            if (firstPerson && dist < 0.5 && !nameTagsEnabled && !tracersEnabled) continue;
 
             boolean isPlayer = target instanceof Player;
             boolean isMonster = target instanceof LivingEntity le && EntityUtility.isHostile(le);
@@ -249,7 +267,12 @@ public final class HudRenderer {
         int[] outIndices = null;
         int renderedCount = 0;
 
-        if (count > 0 && ravex.utility.nativelib.NativeLoader.isNativeAvailable() && !nameTagsEnabled) {
+        boolean useNative = count > 0
+            && ravex.utility.nativelib.NativeLoader.isNativeAvailable()
+            && !nameTagsEnabled
+            && !(espEnabled && "Box2D".equals(ModuleManager.get(ESP.class).mode));
+
+        if (useNative) {
             try {
                 double[] cameraPosArr = new double[]{cameraPos.x, cameraPos.y, cameraPos.z};
                 Matrix4f projMatrix = ShaderManager.INSTANCE.getProjectionMatrix();
@@ -272,7 +295,12 @@ public final class HudRenderer {
                     float bbHeight = target.getBbHeight();
                     float bbWidth = target.getBbWidth();
                     Vec3 headPos = basePos.add(0, bbHeight, 0);
-                    Vec3 sidePos = basePos.add(bbWidth / 2.0f, bbHeight / 2.0f, 0);
+                    double relX = basePos.x - cameraPos.x;
+                    double relZ = basePos.z - cameraPos.z;
+                    double horizLen = Math.hypot(relX, relZ);
+                    double rightX = horizLen > 1e-4 ? (-relZ / horizLen) : 1.0;
+                    double rightZ = horizLen > 1e-4 ? (relX / horizLen) : 0.0;
+                    Vec3 sidePos = basePos.add(rightX * (bbWidth * 0.5), bbHeight * 0.5, rightZ * (bbWidth * 0.5));
                     positions[i * 9 + 0] = basePos.x; positions[i * 9 + 1] = basePos.y; positions[i * 9 + 2] = basePos.z;
                     positions[i * 9 + 3] = headPos.x; positions[i * 9 + 4] = headPos.y; positions[i * 9 + 5] = headPos.z;
                     positions[i * 9 + 6] = sidePos.x; positions[i * 9 + 7] = sidePos.y; positions[i * 9 + 8] = sidePos.z;
@@ -288,10 +316,7 @@ public final class HudRenderer {
                     if (drawNametags || hasOwner) {
                         LivingEntity livingTarget = (LivingEntity) target;
                         if (drawNametags) {
-                            String displayName = livingTarget.getDisplayName().getString();
-                            int health = (int) Math.ceil(livingTarget.getHealth());
-                            int maxHealth = (int) Math.ceil(livingTarget.getMaxHealth());
-                            String tagText = displayName + " " + healthColor(health, maxHealth) + health + "§7/" + healthColor(health, maxHealth) + maxHealth;
+                            String tagText = formatNameTagText(livingTarget);
                             tw = ModuleManager.get(NameTags.class).customFont ? FontRenderUtility.getStringWidth(tagText) : mc.getFont().width(tagText);
                             showArmor = ModuleManager.get(NameTags.class).armor;
                             showHands = ModuleManager.get(NameTags.class).handItems;
@@ -402,34 +427,64 @@ public final class HudRenderer {
             float bbHeight = target.getBbHeight();
             float bbWidth = target.getBbWidth();
             Vec3 headPos = basePos.add(0, bbHeight, 0);
-            Vec3 sidePos = basePos.add(bbWidth / 2.0f, bbHeight / 2.0f, 0);
+            Vec3 midPos = basePos.add(0, bbHeight * 0.5, 0);
+
+            // Offset along the horizontal camera-right axis perpendicular to camera->entity
+            // so the projected 2D box width stays completely invariant when walking around the entity.
+            double relX = midPos.x - cameraPos.x;
+            double relZ = midPos.z - cameraPos.z;
+            double horizLen = Math.hypot(relX, relZ);
+            double rightX;
+            double rightZ;
+            if (horizLen > 1e-4) {
+                rightX = -relZ / horizLen;
+                rightZ = relX / horizLen;
+            } else {
+                Vector4f camRight = new Vector4f(1.0F, 0.0F, 0.0F, 0.0F).rotate(cRotation);
+                double crLen = Math.hypot(camRight.x(), camRight.z());
+                rightX = crLen > 1e-4 ? camRight.x() / crLen : 1.0;
+                rightZ = crLen > 1e-4 ? camRight.z() / crLen : 0.0;
+            }
+            double halfWorldW = bbWidth * 0.55;
+            Vec3 leftPos = midPos.add(-rightX * halfWorldW, 0, -rightZ * halfWorldW);
+            Vec3 rightPos = midPos.add(rightX * halfWorldW, 0, rightZ * halfWorldW);
 
             Vec3 baseProj = projectWorld(worldProj, basePos, cRotation, cameraPos, mc);
             Vec3 headProj = projectWorld(worldProj, headPos, cRotation, cameraPos, mc);
-            Vec3 sideProj = projectWorld(worldProj, sidePos, cRotation, cameraPos, mc);
-            if (baseProj == null || headProj == null || sideProj == null) continue;
+            Vec3 leftProj = projectWorld(worldProj, leftPos, cRotation, cameraPos, mc);
+            Vec3 rightProj = projectWorld(worldProj, rightPos, cRotation, cameraPos, mc);
+            if (baseProj == null || headProj == null || leftProj == null || rightProj == null) continue;
+            if (baseProj.z >= 1.0 && headProj.z >= 1.0) continue;
 
-            Vec3 dir = (new Vec3(basePos.x - cameraPos.x, basePos.y - cameraPos.y, basePos.z - cameraPos.z)).normalize();
+            Vec3 dir = midPos.subtract(cameraPos).normalize();
             if (dir.dot(cameraLook) <= 0.0) continue;
 
             double sx_base = (baseProj.x + 1.0) / 2.0 * guiWidth;
             double sy_base = (1.0 - baseProj.y) / 2.0 * guiHeight;
             double sx_head = (headProj.x + 1.0) / 2.0 * guiWidth;
             double sy_head = (1.0 - headProj.y) / 2.0 * guiHeight;
-            double sx_side = (sideProj.x + 1.0) / 2.0 * guiWidth;
+            double sx_left = (leftProj.x + 1.0) / 2.0 * guiWidth;
+            double sx_right = (rightProj.x + 1.0) / 2.0 * guiWidth;
 
-            if ((sx_base < 0 || sx_base > guiWidth || sy_base < 0 || sy_base > guiHeight) &&
-                (sx_head < 0 || sx_head > guiWidth || sy_head < 0 || sy_head > guiHeight)) continue;
+            double minY = Math.min(sy_base, sy_head);
+            double maxY = Math.max(sy_base, sy_head);
+            double centerX = (sx_base + sx_head) * 0.5;
+            double rawBoxH = Math.max(4.0, maxY - minY);
+            double rawBoxW = Math.abs(sx_right - sx_left);
+            double expectedW = rawBoxH * (bbWidth / Math.max(0.25, bbHeight)) * 1.08;
+            if (rawBoxW < 3.0 || rawBoxW > expectedW * 1.45) {
+                rawBoxW = expectedW;
+            }
+            double halfBoxWF = Math.max(2.5, rawBoxW * 0.5);
 
-            float bxF = (float) sx_base;
-            float byF = (float) sy_base;
-            float hyF = (float) sy_head;
-            float sxF = (float) sx_side;
-            int boxH = Math.round(Math.abs(byF - hyF));
-            int halfBoxW = Math.max(2, Math.round(Math.abs(sxF - bxF)));
+            if (centerX + halfBoxWF < 0 || centerX - halfBoxWF > guiWidth || maxY < 0 || minY > guiHeight) continue;
+
+            float bxF = (float) centerX;
+            float anchorY = (float) minY;
+            int boxH = Math.max(4, Math.round((float) rawBoxH));
+            int halfBoxW = Math.max(2, Math.round((float) halfBoxWF));
             int boxW = halfBoxW * 2;
             int boxX = Math.round(bxF) - halfBoxW;
-            float anchorY = Math.min(byF, hyF);
             int y = Math.round(anchorY);
 
             String ownerName = (mobOwnerEnabled && target instanceof LivingEntity living) ? MobOwner.getOwnerName(living) : null;
@@ -443,10 +498,7 @@ public final class HudRenderer {
             boolean drawNametags = nameTagsEnabled && (target instanceof LivingEntity) && withinRange && Modules.get(NameTags.class).shouldDraw(target);
             if (drawNametags || hasOwner) {
                 LivingEntity livingTarget = (LivingEntity) target;
-                String displayName = livingTarget.getDisplayName().getString();
-                int health = (int) Math.ceil(livingTarget.getHealth());
-                int maxHealth = (int) Math.ceil(livingTarget.getMaxHealth());
-                String tagText = displayName + " " + healthColor(health, maxHealth) + health + "§7/" + healthColor(health, maxHealth) + maxHealth;
+                String tagText = formatNameTagText(livingTarget);
                 double tw = drawNametags ? (ModuleManager.get(NameTags.class).customFont ? FontRenderUtility.getStringWidth(tagText) : mc.getFont().width(tagText)) : 0.0;
                 double ow = hasOwner ? (ModuleManager.get(NameTags.class).customFont ? FontRenderUtility.getStringWidth("Owner: " + ownerName) : mc.getFont().width("Owner: " + ownerName)) : 0.0;
 
@@ -490,37 +542,76 @@ public final class HudRenderer {
         return new Vec3(projected.x, projected.y, projected.z);
     }
 
-    private void renderESPBox(GuiGraphics context, MinecraftWrapper mc, Entity target, int boxX, int y, int boxW, int boxH, boolean isPlayer, boolean isMonster, boolean isAnimal, boolean isItem) {
-        String mode = ModuleManager.get(ESP.class).mode;
-        int espColor = isPlayer ? ModuleManager.get(ESP.class).playerColor
-            : (isMonster ? ModuleManager.get(ESP.class).mobColor
-            : (isAnimal ? ModuleManager.get(ESP.class).animalColor
-            : (isItem ? ModuleManager.get(ESP.class).itemColor
-            : ModuleManager.get(ESP.class).frameColor)));
-
-        if ("Box2D".equals(mode)) {
-            int w = Math.max(1, (int) ModuleManager.get(ESP.class).boxWidth);
-            int bx = boxX, by = y, bw = boxW, bh = boxH;
-            if (ModuleManager.get(ESP.class).distScale && mc.getPlayer() != null) {
-                double dist = mc.getPlayer().position().distanceTo(target.position());
-                float k = (float) (1.0 + dist / 64.0);
-                int cx = bx + bw / 2;
-                int cy = by + bh / 2;
-                bw = Math.max(2, Math.round(bw * k));
-                bh = Math.max(2, Math.round(bh * k));
-                bx = cx - bw / 2;
-                by = cy - bh / 2;
-            }
-            Render2DUtility.drawBorder(context, bx, by, bw, bh, w, espColor);
+    private String formatNameTagText(LivingEntity livingTarget) {
+        String displayName = livingTarget.getDisplayName().getString();
+        int health = (int) Math.ceil(livingTarget.getHealth());
+        int maxHealth = (int) Math.ceil(livingTarget.getMaxHealth());
+        int absorb = (int) Math.ceil(Math.max(0.0f, livingTarget.getAbsorptionAmount()));
+        String hCol = healthColor(health, maxHealth);
+        if (absorb > 0) {
+            return displayName + " " + hCol + health + "§6+" + absorb + "§7/" + hCol + maxHealth;
         }
+        return displayName + " " + hCol + health + "§7/" + hCol + maxHealth;
+    }
+
+    private void renderESPBox(GuiGraphics context, MinecraftWrapper mc, Entity target, int boxX, int y, int boxW, int boxH, boolean isPlayer, boolean isMonster, boolean isAnimal, boolean isItem) {
+        ESP esp = ModuleManager.get(ESP.class);
+        if (esp == null || !"Box2D".equals(esp.mode)) return;
+
+        boolean isFrame = target instanceof net.minecraft.world.entity.decoration.ItemFrame;
+        boolean matches = (isPlayer && esp.players)
+            || (isMonster && esp.monsters)
+            || (isAnimal && esp.animals)
+            || (isItem && esp.items)
+            || (isFrame && esp.frames);
+        if (!matches) return;
+
+        int espColor = isPlayer ? esp.playerColor
+            : (isMonster ? esp.mobColor
+            : (isAnimal ? esp.animalColor
+            : (isItem ? esp.itemColor : esp.frameColor)));
+
+        int thickness = Math.max(1, Math.min(4, (int) Math.round(esp.boxWidth)));
+        int bx = boxX, by = y, bw = Math.max(6, boxW), bh = Math.max(8, boxH);
+        if (esp.distScale && mc.getPlayer() != null) {
+            double dist = mc.getPlayer().position().distanceTo(target.position());
+            float k = (float) Math.min(1.5, 1.0 + dist / 140.0);
+            int cx = bx + bw / 2;
+            int cy = by + bh / 2;
+            bw = Math.max(6, Math.round(bw * k));
+            bh = Math.max(8, Math.round(bh * k));
+            bx = cx - bw / 2;
+            by = cy - bh / 2;
+        }
+
+        // Subtle tinted inner glass fill
+        int fillCol = ColorUtility.withAlpha(espColor, 20);
+        Render2DUtility.drawRect(context, bx, by, bw, bh, fillCol);
+
+        // High-contrast crisp outer + inner 1px black shadow borders for razor-sharp visibility on any background
+        int shadowCol = 0xC8000000;
+        Render2DUtility.drawBorder(context, bx - 1, by - 1, bw + 2, bh + 2, 1, shadowCol);
+        if (bw > thickness * 2 + 2 && bh > thickness * 2 + 2) {
+            Render2DUtility.drawBorder(context, bx + thickness, by + thickness, bw - thickness * 2, bh - thickness * 2, 1, shadowCol);
+        }
+
+        // Crisp main colored border + subtle bright corner highlights
+        Render2DUtility.drawBorder(context, bx, by, bw, bh, thickness, espColor);
+        int cornerLen = Math.max(3, Math.min(8, Math.min(bw, bh) / 4));
+        int cornerCol = ColorUtility.interpolate(espColor, 0xFFFFFFFF, 0.35f);
+        context.fill(bx, by, bx + cornerLen, by + thickness, cornerCol);
+        context.fill(bx, by, bx + thickness, by + cornerLen, cornerCol);
+        context.fill(bx + bw - cornerLen, by, bx + bw, by + thickness, cornerCol);
+        context.fill(bx + bw - thickness, by, bx + bw, by + cornerLen, cornerCol);
+        context.fill(bx, by + bh - thickness, bx + cornerLen, by + bh, cornerCol);
+        context.fill(bx, by + bh - cornerLen, bx + thickness, by + bh, cornerCol);
+        context.fill(bx + bw - cornerLen, by + bh - thickness, bx + bw, by + bh, cornerCol);
+        context.fill(bx + bw - thickness, by + bh - cornerLen, bx + bw, by + bh, cornerCol);
     }
 
     private void renderNametag(GuiGraphics context, MinecraftWrapper mc, Entity target, float bx, float y, double scale, double totalW, double totalH, double armorRowY, double mainRowY, double ownerRowY, double textYOff, double mainRowW, double armorRowW, boolean drawNametags, boolean hasOwner, String ownerName) {
         LivingEntity livingTarget = (LivingEntity) target;
-        String displayName = livingTarget.getDisplayName().getString();
-        int health = (int) Math.ceil(livingTarget.getHealth());
-        int maxHealth = (int) Math.ceil(livingTarget.getMaxHealth());
-        String tagText = displayName + " " + healthColor(health, maxHealth) + health + "§7/" + healthColor(health, maxHealth) + maxHealth;
+        String tagText = formatNameTagText(livingTarget);
         double tw = drawNametags ? (ModuleManager.get(NameTags.class).customFont ? FontRenderUtility.getStringWidth(tagText) : mc.getFont().width(tagText)) : 0.0;
         double ow = hasOwner ? (ModuleManager.get(NameTags.class).customFont ? FontRenderUtility.getStringWidth("Owner: " + ownerName) : mc.getFont().width("Owner: " + ownerName)) : 0.0;
         boolean showArmor = drawNametags && ModuleManager.get(NameTags.class).armor;
@@ -976,7 +1067,9 @@ public final class HudRenderer {
         return "§c";
     }
     private void renderHud(GuiGraphics context, DeltaTracker tickCounter) {
-        ravex.utility.render.KawaseBlur.onFrameStart();
+        if (MinecraftWrapper.getWrapper().getScreen() instanceof ravex.gui.hudeditor.HudEditorScreen) {
+            return;
+        }
         List<Module> hudModules = ModuleManager.INSTANCE.getHudModules();
         GuiOptimizerUtility.optimizeHudAnimations(hudModules);
 

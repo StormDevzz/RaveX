@@ -6,11 +6,23 @@ import org.spongepowered.asm.mixin.Mixin;
 import org.spongepowered.asm.mixin.injection.At;
 import org.spongepowered.asm.mixin.injection.Inject;
 import org.spongepowered.asm.mixin.injection.callback.CallbackInfo;
+import org.spongepowered.asm.mixin.injection.callback.CallbackInfoReturnable;
+import ravex.modules.movement.NoPush;
 import ravex.modules.movement.NoSlow;
 import ravex.modules.Modules;
 
 @Mixin(Player.class)
 public abstract class MixinPlayerNoSlow {
+
+    @Inject(method = "isPushedByFluid()Z", at = @At("HEAD"), cancellable = true)
+    private void onIsPushedByFluid(CallbackInfoReturnable<Boolean> cir) {
+        Player self = (Player)(Object)this;
+        if (self instanceof net.minecraft.client.player.LocalPlayer
+                && Modules.enabled(NoPush.class)
+                && Modules.get(NoPush.class).liquid) {
+            cir.setReturnValue(false);
+        }
+    }
 
     @Inject(method = "aiStep", at = @At("HEAD"))
     private void onPlayerAiStep(CallbackInfo ci) {

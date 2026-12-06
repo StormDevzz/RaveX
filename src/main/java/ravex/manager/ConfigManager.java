@@ -85,6 +85,7 @@ public class ConfigManager {
                 JsonObject paramsObj = new JsonObject();
                 for (Parameter<?> p : m.getParameters()) {
                     if (p instanceof ravex.parameter.ActionParameter) continue;
+                    if (p instanceof ravex.parameter.GroupParameter) continue;
                     if (p instanceof ravex.parameter.ColorParameter cp) {
                         paramsObj.addProperty(p.getName(), String.valueOf(cp.getStoredValue()));
                         paramsObj.addProperty(p.getName() + "_themeSync", cp.isThemeSync());
@@ -114,6 +115,7 @@ public class ConfigManager {
                 JsonObject paramsObj = new JsonObject();
                 for (Parameter<?> p : hm.getParameters()) {
                     if (p instanceof ravex.parameter.ActionParameter) continue;
+                    if (p instanceof ravex.parameter.GroupParameter) continue;
                     if (p instanceof ravex.parameter.ColorParameter cp) {
                         paramsObj.addProperty(p.getName(), String.valueOf(cp.getStoredValue()));
                         paramsObj.addProperty(p.getName() + "_themeSync", cp.isThemeSync());
@@ -143,6 +145,12 @@ public class ConfigManager {
             if (root.has("AutoReplant") && !root.has("AutoFarm")) {
                 root.add("AutoFarm", root.get("AutoReplant"));
             }
+            if (root.has("ChinaHat") && !root.has("Hat")) {
+                root.add("Hat", root.get("ChinaHat"));
+            }
+            if (root.has("FastStairs") && !root.has("FastClimb")) {
+                root.add("FastClimb", root.get("FastStairs"));
+            }
 
             for (Module m : ModuleManager.INSTANCE.getModules()) {
                 if (root.has(m.getName())) {
@@ -157,6 +165,7 @@ public class ConfigManager {
                     if (modObj.has("parameters")) {
                         JsonObject paramsObj = modObj.getAsJsonObject("parameters");
                         for (Parameter<?> p : m.getParameters()) {
+                            if (p instanceof ravex.parameter.GroupParameter) continue;
                             String key = p.getName();
                             if (!paramsObj.has(key)) {
                                 for (String k : paramsObj.keySet()) {
@@ -205,6 +214,7 @@ public class ConfigManager {
                         if (hudObj.has("parameters")) {
                             JsonObject paramsObj = hudObj.getAsJsonObject("parameters");
                             for (Parameter<?> p : hm.getParameters()) {
+                                if (p instanceof ravex.parameter.GroupParameter) continue;
                                 String key = p.getName();
                                 if (!paramsObj.has(key)) {
                                     for (String k : paramsObj.keySet()) {

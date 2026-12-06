@@ -19,8 +19,20 @@ public class Animations {
     @Parameter(name = "TabAnimation")
     public boolean tabAnimation = true;
 
+    @Parameter(name = "SmoothInv")
+    public boolean smoothInv = true;
+
     @Parameter(name = "SmoothCamera")
     public boolean smoothCamera = false;
+
+    @Parameter(name = "Sneak", group = true)
+    public boolean sneakGroup = false;
+    @Parameter(name = "SneakMode", modes = {"Smooth", "Spring", "Linear", "Instant"}, visible = "sneakGroup")
+    public String sneakMode = "Smooth";
+    @Parameter(name = "SneakSpeed", min = 2.0, max = 25.0, step = 0.5, visible = "sneakGroup")
+    public double sneakSpeed = 10.0;
+    @Parameter(name = "SneakDepth", min = 0.0, max = 0.6, step = 0.02, visible = "sneakGroup")
+    public double sneakDepth = 0.35;
 
     @Parameter(name = "Chat", group = true)
     public boolean chatGroup = true;
@@ -28,6 +40,34 @@ public class Animations {
     public String chatMode = "Slide";
     @Parameter(name = "ChatSpeed", min = 0.2, max = 2.0, step = 0.1, visible = "chatGroup")
     public double chatSpeed = 1.0;
+    @Parameter(name = "ChatOpen", visible = "chatGroup")
+    public boolean chatOpen = true;
+    @Parameter(name = "ChatOpenMode", modes = {"Slide", "Pop", "Fade"}, visible = "chatGroup&&chatOpen")
+    public String chatOpenMode = "Slide";
+    @Parameter(name = "ChatOpenSpeed", min = 0.3, max = 2.5, step = 0.1, visible = "chatGroup&&chatOpen")
+    public double chatOpenSpeed = 1.0;
+
+    // Live inventory screen animation transform (shared with Inventory / RecipeBook / Effects mixins)
+    public static boolean invAnimActive = false;
+    public static float invAnimScale = 1.0f;
+    public static float invAnimSlideY = 0.0f;
+    public static float invAnimCenterX = 0.0f;
+    public static float invAnimCenterY = 0.0f;
+    public static long invAnimOpenNs = 0L;
+    public static boolean invAnimClosing = false;
+    public static long invAnimCloseNs = 0L;
+
+    public static boolean smoothInvEnabled() {
+        if (!Modules.enabled(Animations.class)) return false;
+        Animations m = Modules.get(Animations.class);
+        return m != null && m.smoothInv;
+    }
+
+    public static boolean chatOpenEnabled() {
+        if (!Modules.enabled(Animations.class)) return false;
+        Animations m = Modules.get(Animations.class);
+        return m != null && m.chatGroup && m.chatOpen;
+    }
 
     // totem pop overlay
     @Parameter(name = "Totem", group = true)
@@ -389,5 +429,10 @@ public class Animations {
     public static boolean smoothCamera() {
         Animations m = Modules.get(Animations.class);
         return m != null && Modules.enabled(Animations.class) && m.smoothCamera;
+    }
+
+    public static boolean sneakEnabled() {
+        Animations m = Modules.get(Animations.class);
+        return m != null && Modules.enabled(Animations.class) && m.sneakGroup;
     }
 }

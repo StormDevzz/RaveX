@@ -581,6 +581,7 @@ public class TextureLoaderUtility {
 
     @Nullable public static Identifier getParticleTexture(String name, int color) {
         name = name.toLowerCase();
+        if ("snow".equals(name)) name = "snowflake";
         Identifier tintedId = tintedParticleId(name);
         if (loaded.containsKey(tintedId) && lastTintedColor.getOrDefault(tintedId, -1) == color) {
             return tintedId;

@@ -23,14 +23,14 @@ public class MacroScreen extends Screen {
     private int selectedIndex = -1;
 
     private boolean creatingNew;
-    private String newName = "";
+    private final ravex.utility.render.TextInputState nameInput = new ravex.utility.render.TextInputState(24, cp -> cp >= 32 && cp != 127);
     private boolean nameFocused;
     private boolean bindingKey;
     private int bindingForIndex = -1;
 
     private boolean editingActions;
     private int editingIndex = -1;
-    private String actionInput = "";
+    private final ravex.utility.render.TextInputState actionInputState = new ravex.utility.render.TextInputState(64, cp -> cp >= 32 && cp != 127);
     private int actionTypeIndex;
     private String statusMessage = "";
     private int statusTimer;
@@ -109,14 +109,31 @@ public class MacroScreen extends Screen {
 
         if (creatingNew) {
             renderCreateDialog(graphics, mouseX, mouseY);
+            if (nameInput.isDragging() || nameInput.containsLastBox(mouseX, mouseY)) {
+                ravex.utility.misc.CursorUtility.setIbeam();
+            } else {
+                ravex.utility.misc.CursorUtility.reset();
+            }
         } else if (editingActions) {
             renderActionEditor(graphics, mouseX, mouseY);
+            if (actionInputState.isDragging() || actionInputState.containsLastBox(mouseX, mouseY)) {
+                ravex.utility.misc.CursorUtility.setIbeam();
+            } else {
+                ravex.utility.misc.CursorUtility.reset();
+            }
         } else {
             renderToolbar(graphics, mouseX, mouseY, activeColor);
+            ravex.utility.misc.CursorUtility.reset();
         }
 
         super.render(graphics, mouseX, mouseY, partialTicks);
         graphics.pose().popMatrix();
+    }
+
+    @Override
+    public void removed() {
+        ravex.utility.misc.CursorUtility.reset();
+        super.removed();
     }
 
     private void renderCreateDialog(GuiGraphics graphics, int mouseX, int mouseY) {
@@ -138,11 +155,8 @@ public class MacroScreen extends Screen {
         int inputW = dlgW - 20;
         int inputH = 16;
         SubScreenStyle.input(graphics, inputX, inputY, inputW, inputH, activeColor);
-        FontRenderUtility.drawString(graphics, newName.isEmpty() ? "MyMacro" : newName, inputX + 4, inputY + 3, newName.isEmpty() ? 0xFF505060 : 0xFFD0D0E0, false);
-        if (nameFocused && (System.currentTimeMillis() / 500) % 2 == 0) {
-            int shownW = FontRenderUtility.getStringWidth(newName.isEmpty() ? "MyMacro" : newName);
-            graphics.fill(inputX + 4 + shownW + 1, inputY + 3, inputX + 4 + shownW + 2, inputY + 13, 0xFFE8E8F2);
-        }
+        nameInput.render(graphics, inputX + 4, inputY + 3, inputW - 8, inputY, inputH,
+            0xFFD0D0E0, activeColor, nameFocused, "MyMacro", 0xFF505060, false);
 
         int btnY = dlgY + 70;
         int btnW = 70;
@@ -203,7 +217,8 @@ public class MacroScreen extends Screen {
         int inputY = addInputY + 14;
         int inputW = edW - 20;
         SubScreenStyle.input(graphics, edX + 6, inputY, inputW, 16, activeColor);
-        FontRenderUtility.drawString(graphics, actionInput.isEmpty() ? ravex.utility.misc.LanguageUtility.t("macro_enter_value") : actionInput, edX + 10, inputY + 3, actionInput.isEmpty() ? 0xFF505060 : 0xFFD0D0E0, false);
+        actionInputState.render(graphics, edX + 10, inputY + 3, inputW - 8, inputY, 16,
+            0xFFD0D0E0, activeColor, true, ravex.utility.misc.LanguageUtility.t("macro_enter_value"), 0xFF505060, false);
 
         int addBtnY = inputY + 22;
         boolean addHov = mouseX >= edX + 10 && mouseX <= edX + 90 && mouseY >= addBtnY && mouseY <= addBtnY + 14;
@@ -268,12 +283,12 @@ public class MacroScreen extends Screen {
             int bx = 20 + i * (btnW + 8);
             if (mx >= bx && mx <= bx + btnW && my >= tbY && my <= tbY + btnH) {
                 switch (i) {
-                    case 0: creatingNew = true; newName = ""; return true;
+                    case 0: creatingNew = true; nameInput.clear(); nameFocused = true; return true;
                     case 1:
                         if (selectedIndex >= 0 && selectedIndex < macros.size()) {
                             editingActions = true;
                             editingIndex = selectedIndex;
-                            actionInput = "";
+                            actionInputState.clear();
                             actionTypeIndex = 0;
                         }
                         return true;
@@ -301,7 +316,7 @@ public class MacroScreen extends Screen {
             if (mx >= this.width - 90 && mx <= this.width - 20 && my >= tbY && my <= tbY + btnH) {
                 editingActions = true;
                 editingIndex = selectedIndex;
-                actionInput = "";
+                actionInputState.clear();
                 actionTypeIndex = 0;
                 return true;
             }
@@ -335,12 +350,14 @@ public class MacroScreen extends Screen {
         int btnH = 14;
 
         if (mx >= dlgX + 20 && mx <= dlgX + 20 + btnW && my >= btnY && my <= btnY + btnH) {
-            String name = newName.isEmpty() ? "Macro_" + (macros.size() + 1) : newName;
+            String raw = nameInput.getText();
+            String name = raw.isEmpty() ? "Macro_" + (macros.size() + 1) : raw;
             Macro m = new Macro(name, -1, new ArrayList<>());
             macros.add(m);
             MacroManager.INSTANCE.addMacro(m);
             creatingNew = false;
             nameFocused = false;
+            nameInput.stopDragging();
             selectedIndex = macros.size() - 1;
             statusMessage = ravex.utility.misc.LanguageUtility.t("macro_created", name);
             statusTimer = 60;
@@ -350,6 +367,7 @@ public class MacroScreen extends Screen {
         if (mx >= dlgX + dlgW - 20 - btnW && mx <= dlgX + dlgW - 20 && my >= btnY && my <= btnY + btnH) {
             creatingNew = false;
             nameFocused = false;
+            nameInput.stopDragging();
             return true;
         }
 
@@ -359,10 +377,12 @@ public class MacroScreen extends Screen {
         int inputH = 16;
         if (mx >= inputX && mx <= inputX + inputW && my >= inputY && my <= inputY + inputH) {
             nameFocused = true;
+            nameInput.handleMouseClicked(mx, button);
             return true;
         }
 
         nameFocused = false;
+        nameInput.stopDragging();
         return true;
     }
 
@@ -394,14 +414,16 @@ public class MacroScreen extends Screen {
         }
 
         if (mx >= edX + 6 && mx <= edX + 6 + inputW && my >= inputY && my <= inputY + 16) {
+            actionInputState.handleMouseClicked(mx, button);
             return true;
         }
 
         int addBtnY = inputY + 22;
         if (mx >= edX + 10 && mx <= edX + 90 && my >= addBtnY && my <= addBtnY + 14) {
-            if (!actionInput.isEmpty()) {
-                m.getActions().add(new MacroAction(ACTION_TYPE_VALUES[actionTypeIndex], actionInput));
-                actionInput = "";
+            String actText = actionInputState.getText();
+            if (!actText.isEmpty()) {
+                m.getActions().add(new MacroAction(ACTION_TYPE_VALUES[actionTypeIndex], actText));
+                actionInputState.clear();
                 MacroManager.INSTANCE.save();
                 return true;
             }
@@ -410,10 +432,29 @@ public class MacroScreen extends Screen {
         if (mx >= edX + edW - 80 && mx <= edX + edW - 10 && my >= addBtnY && my <= addBtnY + 14) {
             editingActions = false;
             editingIndex = -1;
+            actionInputState.stopDragging();
             return true;
         }
 
         return true;
+    }
+
+    @Override
+    public boolean mouseDragged(MouseButtonEvent event, double dragX, double dragY) {
+        if (creatingNew && nameFocused && nameInput.handleMouseDragged(event.x(), event.button())) {
+            return true;
+        }
+        if (editingActions && actionInputState.handleMouseDragged(event.x(), event.button())) {
+            return true;
+        }
+        return super.mouseDragged(event, dragX, dragY);
+    }
+
+    @Override
+    public boolean mouseReleased(MouseButtonEvent event) {
+        nameInput.stopDragging();
+        actionInputState.stopDragging();
+        return super.mouseReleased(event);
     }
 
     @Override
@@ -432,28 +473,33 @@ public class MacroScreen extends Screen {
         }
 
         if (creatingNew) {
-            if (key == GLFW.GLFW_KEY_ESCAPE) { creatingNew = false; return true; }
-            if (key == GLFW.GLFW_KEY_BACKSPACE && !newName.isEmpty()) { newName = newName.substring(0, newName.length() - 1); return true; }
-            if (key == GLFW.GLFW_KEY_ENTER) {
-                String name = newName.isEmpty() ? "Macro_" + (macros.size() + 1) : newName;
+            if (key == GLFW.GLFW_KEY_ESCAPE) { creatingNew = false; nameFocused = false; nameInput.stopDragging(); return true; }
+            if (key == GLFW.GLFW_KEY_ENTER || key == GLFW.GLFW_KEY_KP_ENTER) {
+                String raw = nameInput.getText();
+                String name = raw.isEmpty() ? "Macro_" + (macros.size() + 1) : raw;
                 Macro m = new Macro(name, -1, new ArrayList<>());
                 macros.add(m);
                 MacroManager.INSTANCE.addMacro(m);
                 creatingNew = false;
+                nameFocused = false;
+                nameInput.stopDragging();
                 selectedIndex = macros.size() - 1;
                 return true;
             }
+            if (!nameFocused) nameFocused = true;
+            nameInput.handleKeyPressed(key);
             return true;
         }
 
         if (editingActions) {
-            if (key == GLFW.GLFW_KEY_ESCAPE) { editingActions = false; editingIndex = -1; return true; }
-            if (key == GLFW.GLFW_KEY_BACKSPACE && !actionInput.isEmpty()) { actionInput = actionInput.substring(0, actionInput.length() - 1); return true; }
-            if (key == GLFW.GLFW_KEY_ENTER && !actionInput.isEmpty() && editingIndex >= 0 && editingIndex < macros.size()) {
-                macros.get(editingIndex).getActions().add(new MacroAction(ACTION_TYPE_VALUES[actionTypeIndex], actionInput));
-                actionInput = "";
+            if (key == GLFW.GLFW_KEY_ESCAPE) { editingActions = false; editingIndex = -1; actionInputState.stopDragging(); return true; }
+            if ((key == GLFW.GLFW_KEY_ENTER || key == GLFW.GLFW_KEY_KP_ENTER) && !actionInputState.getText().isEmpty() && editingIndex >= 0 && editingIndex < macros.size()) {
+                macros.get(editingIndex).getActions().add(new MacroAction(ACTION_TYPE_VALUES[actionTypeIndex], actionInputState.getText()));
+                actionInputState.clear();
                 MacroManager.INSTANCE.save();
+                return true;
             }
+            actionInputState.handleKeyPressed(key);
             return true;
         }
 
@@ -467,18 +513,13 @@ public class MacroScreen extends Screen {
 
     @Override
     public boolean charTyped(net.minecraft.client.input.CharacterEvent event) {
-        String text = event.codepointAsString();
-        if (text.isEmpty()) return true;
-        char c = text.charAt(0);
-        if (c < 32 || c > 126) return true;
-
         if (creatingNew) {
             if (!nameFocused) nameFocused = true;
-            if (newName.length() < 24) newName += text;
+            nameInput.handleCharTyped(event.codepointAsString());
             return true;
         }
         if (editingActions) {
-            if (actionInput.length() < 64) actionInput += text;
+            actionInputState.handleCharTyped(event.codepointAsString());
             return true;
         }
         return super.charTyped(event);

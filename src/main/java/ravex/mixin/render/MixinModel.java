@@ -26,12 +26,15 @@ public class MixinModel {
         if (!Modules.enabled(Shaders.class)) {
             return consumer;
         }
+        Shaders shaders = Modules.get(Shaders.class);
+        if (shaders == null || shaders.isGlassMode()) {
+            return consumer;
+        }
 
         if (Shaders.RENDERING_HAND.get()) {
             // first person hand shader pipeline
-            Shaders handShaders = Modules.get(Shaders.class);
-            if (handShaders != null && handShaders.hand) {
-                return new NativeAnimateVertexConsumerUtility(consumer, handShaders.appliedColor(), true);
+            if (shaders.hand) {
+                return new NativeAnimateVertexConsumerUtility(consumer, shaders.appliedColor(), true);
             }
             return consumer;
         }
@@ -41,8 +44,8 @@ public class MixinModel {
 
         boolean isPlayerModel = className.contains("player") || className.contains("humanoid");
 
-        if (isPlayerModel && Modules.get(Shaders.class).players) {
-            return new NativeAnimateVertexConsumerUtility(consumer, Modules.get(Shaders.class).appliedColor(), false);
+        if (isPlayerModel && shaders.players) {
+            return new NativeAnimateVertexConsumerUtility(consumer, shaders.appliedColor(), false);
         }
 
         return consumer;
@@ -54,13 +57,14 @@ public class MixinModel {
     )
     private void onRenderHead(PoseStack poseStack, VertexConsumer consumer, int light, int overlay, int tint, CallbackInfo ci) {
         if (Modules.enabled(Shaders.class)) {
-            Model self = (Model)(Object)this;
-            String className = self.getClass().getSimpleName().toLowerCase();
-
-            boolean isPlayerModel = className.contains("player") || className.contains("humanoid");
-
-            if (isPlayerModel && Modules.get(Shaders.class).players) {
-                GlStateManager._disableDepthTest();
+            Shaders shaders = Modules.get(Shaders.class);
+            if (shaders != null && !shaders.isGlassMode() && shaders.players) {
+                Model self = (Model)(Object)this;
+                String className = self.getClass().getSimpleName().toLowerCase();
+                boolean isPlayerModel = className.contains("player") || className.contains("humanoid");
+                if (isPlayerModel) {
+                    GlStateManager._disableDepthTest();
+                }
             }
         }
     }
@@ -81,21 +85,21 @@ public class MixinModel {
                     if (entity != null && ravex.modules.render.Skeleton.shouldRender(entity)) {
                         net.minecraft.client.model.HumanoidModel<?> humanoidModel = (net.minecraft.client.model.HumanoidModel<?>) self;
                         boolean dick = Modules.get(Skeleton.class).dick;
-                        boolean glow = Modules.get(Skeleton.class).glow;
-                        ravex.modules.render.Skeleton.drawHumanoid(poseStack, humanoidModel, entity.getId(), colorVal, lineWidth, throughWalls, dick, glow);
+                        ravex.modules.render.Skeleton.drawHumanoid(poseStack, humanoidModel, entity.getId(), colorVal, lineWidth, throughWalls, dick);
                     }
                 }
             } catch (Exception ignored) {}
         }
 
         if (Modules.enabled(Shaders.class)) {
-            Model self = (Model)(Object)this;
-            String className = self.getClass().getSimpleName().toLowerCase();
-
-            boolean isPlayerModel = className.contains("player") || className.contains("humanoid");
-
-            if (isPlayerModel && Modules.get(Shaders.class).players) {
-                GlStateManager._enableDepthTest();
+            Shaders shaders = Modules.get(Shaders.class);
+            if (shaders != null && !shaders.isGlassMode() && shaders.players) {
+                Model self = (Model)(Object)this;
+                String className = self.getClass().getSimpleName().toLowerCase();
+                boolean isPlayerModel = className.contains("player") || className.contains("humanoid");
+                if (isPlayerModel) {
+                    GlStateManager._enableDepthTest();
+                }
             }
         }
     }

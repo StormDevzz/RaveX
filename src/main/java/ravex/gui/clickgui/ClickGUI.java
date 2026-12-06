@@ -78,13 +78,22 @@ public class ClickGUI extends Screen {
 
     private boolean searchFocused = false;
     private float searchAnimProgress = 0f;
+    private float searchExpandAnim = 0f;
     private float searchResultAnim = 0f;
+    private long lastSearchAnimNanos = 0L;
     private long searchLastUpdate = System.currentTimeMillis();
     private String searchBeforeEdit = "";
     private int searchCursorCounter = 0;
+    private int searchCursor = 0;
+    private int searchSelAnchor = 0;
+    private int searchScrollX = 0;
+    private boolean searchDragging = false;
+    private long lastSearchClickMs = 0L;
     private float searchBarOpenAnim = 0f;
     private float toolbarAnim = 0f;
     private float descPanelAnim = 0f;
+    private float glowAnim = 0f;
+    private float particlesAnim = 0f;
     private float tipsAnim = 0f;
     private float gearTipAnim = 0f;
 
@@ -143,10 +152,18 @@ public class ClickGUI extends Screen {
         hoveredDescription = null;
         this.searchFocused = false;
         this.searchAnimProgress = 0f;
-        this.searchResultAnim = 0f;
+        this.searchExpandAnim = searchQuery.isEmpty() ? 0f : 1f;
+        this.searchResultAnim = searchQuery.isEmpty() ? 0f : 1f;
+        this.lastSearchAnimNanos = 0L;
+        this.searchCursor = searchQuery.length();
+        this.searchSelAnchor = this.searchCursor;
+        this.searchScrollX = 0;
+        this.searchDragging = false;
+        this.lastSearchClickMs = 0L;
         this.searchBarOpenAnim = 0f;
         this.toolbarAnim = 0f;
         this.descPanelAnim = 0f;
+        this.particlesAnim = 0f;
         this.tipsAnim = 0f;
         this.gearTipAnim = 0f;
         bindReveal = 0f;
@@ -244,6 +261,12 @@ public class ClickGUI extends Screen {
         return 20;
     }
 
+    private int getSearchBarWidth() {
+        float expandEase = searchExpandAnim * searchExpandAnim * (3f - 2f * searchExpandAnim);
+        int targetW = Math.round(AnimationUtility.lerp(184f, 246f, expandEase));
+        return Math.min(targetW, Math.max(120, this.width - 60));
+    }
+
     private int getSearchBarY() {
         int openOffset = (int)((1f - searchBarOpenAnim) * -18f);
         return Math.max(4, getToolbarY() - getSearchBarHeight() - 8) + openOffset;
@@ -290,6 +313,20 @@ public class ClickGUI extends Screen {
     }
 
     @Override
+    public void renderBackground(GuiGraphics graphics, int mouseX, int mouseY, float partialTicks) {
+        boolean inWorld = MinecraftWrapper.getWrapper().getLevel() != null;
+        if (!inWorld) {
+            this.renderPanorama(graphics, partialTicks);
+        } else if (!ClickGui.isAcrylicBlurEnabled()) {
+            try {
+                this.renderBlurredBackground(graphics);
+            } catch (IllegalStateException ignored) {
+                // blur already applied this frame by another source
+            }
+        }
+    }
+
+    @Override
     public void render(GuiGraphics graphics, int mouseX, int mouseY, float partialTicks) {
         frameId++;
         int originalMouseX = mouseX;
@@ -304,29 +341,45 @@ public class ClickGUI extends Screen {
 
         cachedActiveColor = ColorUtility.getActiveColor();
 
-        try {
-            this.renderBlurredBackground(graphics);
-        } catch (IllegalStateException ignored) {
-            // blur already applied this frame by another source
-        }
-
         boolean drawBg = ModuleManager.get(ravex.modules.client.ClickGui.class).drawBackground;
         if (drawBg) {
             int bgOpacity = (int) ModuleManager.get(ravex.modules.client.ClickGui.class).backgroundOpacity;
             int start = ColorUtility.withAlpha(0x0A0A14, bgOpacity);
             int end = ColorUtility.withAlpha(0x14141E, bgOpacity);
             graphics.fillGradient(0, 0, this.width, this.height, start, end);
-            // soft glow at the bottom in the accent color of the ClickGui theme
+
+            long glowNow = System.currentTimeMillis();
+            if (closing) {
+                float p = Math.min(1f, (glowNow - closingStartTime) / 160f);
+                glowAnim = 1f - AnimationUtility.Easing.QUINT_IN.apply(p);
+            } else {
+                float p = Math.min(1f, (glowNow - initTime) / 520f);
+                glowAnim = AnimationUtility.Easing.CUBIC_OUT.apply(p);
+            }
+            float pulse = 0.88f + 0.12f * (float) Math.sin(glowNow * 0.0018);
             int accent = ColorUtility.getActiveColor();
-            int glowA = Math.min(140, bgOpacity + 60);
-            graphics.fillGradient(0, this.height - 200, this.width, this.height,
+            int glowA = (int) (Math.min(140, bgOpacity + 60) * glowAnim * pulse);
+            int glowBottom = this.height + (int) ((1f - glowAnim) * 44f);
+            graphics.fillGradient(0, glowBottom - 200, this.width, glowBottom,
                     ColorUtility.withAlpha(accent, 0), ColorUtility.withAlpha(accent, glowA));
-            graphics.fillGradient(0, this.height - 120, this.width, this.height,
+            graphics.fillGradient(0, glowBottom - 120, this.width, glowBottom,
                     ColorUtility.withAlpha(accent, 0), ColorUtility.withAlpha(accent, glowA / 2));
         }
 
         if (ModuleManager.isEnabled(ravex.modules.client.GuiParticles.class)) {
-            renderStars(graphics);
+            long pNow = System.currentTimeMillis();
+            if (closing) {
+                float p = Math.min(1f, (pNow - closingStartTime) / 150f);
+                particlesAnim = 1f - AnimationUtility.Easing.QUINT_IN.apply(p);
+            } else {
+                float p = Math.min(1f, (pNow - initTime) / 360f);
+                particlesAnim = AnimationUtility.Easing.CUBIC_OUT.apply(p);
+            }
+            if (particlesAnim > 0.01f) {
+                renderStars(graphics, particlesAnim);
+            }
+        } else {
+            particlesAnim = 0f;
         }
 
         if (ModuleManager.get(ravex.modules.client.ClickGui.class).companionImage) {
@@ -370,6 +423,10 @@ public class ClickGUI extends Screen {
             }
         }
 
+        if (ClickGui.isAcrylicBlurEnabled()) {
+            ravex.utility.render.KawaseBlur.requestMenuBackdropCapture(graphics);
+        }
+
         if (closing) {
             float tbElapsed = System.currentTimeMillis() - closingStartTime;
             float tbProgress = Math.min(1f, tbElapsed / 130f);
@@ -406,44 +463,88 @@ public class ClickGUI extends Screen {
                 int bx  = bxArr[i];
                 boolean h = hovArr[i];
 
-                // timed tween, it eases in fast and returns slow and soft
+                // Responsive spring-feel tween: crisp ease-out on enter, velvety glide on exit
                 float hoverTarget = h ? 1f : 0f;
                 if (hoverTarget != toolbarHoverTarget[i]) {
                     toolbarHoverTarget[i] = hoverTarget;
                     toolbarHoverFrom[i] = toolbarHover[i];
                     toolbarHoverStart[i] = hoverNow;
                 }
-                float hoverDur = hoverTarget > 0f ? 120f : 260f;
+                float hoverDur = hoverTarget > 0f ? 165f : 230f;
                 float hoverProgress = Math.min(1f, (hoverNow - toolbarHoverStart[i]) / hoverDur);
-                float eased = hoverProgress * hoverProgress * (3f - 2f * hoverProgress);
+                float eased = hoverTarget > 0f
+                    ? (1f - (float) Math.pow(1f - hoverProgress, 3))
+                    : (hoverProgress * hoverProgress * (3f - 2f * hoverProgress));
                 toolbarHover[i] = toolbarHoverFrom[i] + (hoverTarget - toolbarHoverFrom[i]) * eased;
                 float hv = toolbarHover[i];
-                float by = mgY - hv * 1.0f;
 
-                if (hv > 0.01f) {
-                    // soft halo around the button
-                    Render2DUtility.drawRound(graphics, bx - 1, (int) by - 1, mgW + 2, mgH + 2, btnR + 1,
-                            ColorUtility.applyAlpha(ColorUtility.withAlpha(cachedActiveColor, 30), hv * 0.55f * toolbarAnim));
+                float liftY = -2.2f * hv;
+                float btnScale = 1.0f + 0.05f * hv;
+                float btnCx = bx + mgW * 0.5f;
+                float btnCy = mgY + mgH * 0.5f;
+
+                var tbPose = graphics.pose();
+                tbPose.pushMatrix();
+                if (hv > 0.002f) {
+                    tbPose.translate(btnCx, btnCy + liftY);
+                    tbPose.scale(btnScale, btnScale);
+                    tbPose.translate(-btnCx, -btnCy);
                 }
 
-                int bg = ColorUtility.interpolate(0x18000000, ColorUtility.withAlpha(cachedActiveColor, 40), hv);
-                Render2DUtility.drawRound(graphics, bx, (int) by, mgW, mgH, btnR, ColorUtility.applyAlpha(bg, toolbarAnim));
+                // Soft outer accent aura halo on hover
                 if (hv > 0.01f) {
-                    Render2DUtility.drawRound(graphics, bx, (int) by, mgW, mgH, btnR,
-                            ColorUtility.applyAlpha(ColorUtility.withAlpha(cachedActiveColor, 20), hv * toolbarAnim));
+                    ravex.utility.render.KawaseBlur.drawRoundedOutline(
+                        graphics, bx - 1, mgY - 1, mgW + 2, mgH + 2, btnR + 1, 1.8f,
+                        ColorUtility.applyAlpha(ColorUtility.withAlpha(cachedActiveColor, 72), hv * toolbarAnim));
                 }
-                if (ModuleManager.get(ClickGui.class).buttonOutlines) {
-                    // same border as the module buttons, so the toolbar matches the style
-                    Render2DUtility.drawSmoothRoundOutline(graphics, bx, (int) by, mgW, mgH, btnR, 1,
-                        ColorUtility.applyAlpha(ModuleManager.get(ClickGui.class).outlineColor, toolbarAnim));
+
+                boolean tbBlurred = ClickGui.isAcrylicBlurEnabled()
+                    && ravex.utility.render.KawaseBlur.drawAcrylic(graphics, bx, mgY, mgW, mgH, btnR, toolbarAnim);
+                int baseTint = tbBlurred ? 0x620A0C14 : 0xA80A0C14;
+                int hoverTint = ColorUtility.withAlpha(cachedActiveColor, tbBlurred ? 82 : 112);
+                int bg = ColorUtility.interpolate(baseTint, hoverTint, hv * 0.85f);
+                ravex.utility.render.KawaseBlur.drawRoundedSolid(graphics, bx, mgY, mgW, mgH, btnR, ColorUtility.applyAlpha(bg, toolbarAnim));
+
+                // Subtle top glass sheen highlight sweeping in on hover
+                if (hv > 0.01f) {
+                    int sheenW = Math.max(8, Math.round((mgW - 8) * (0.45f + 0.55f * hv)));
+                    int sheenX = bx + (mgW - sheenW) / 2;
+                    ravex.utility.render.KawaseBlur.drawRoundedSolid(
+                        graphics, sheenX, mgY + 1, sheenW, 2, 1,
+                        ColorUtility.applyAlpha(ColorUtility.withAlpha(0xFFFFFF, 68), hv * toolbarAnim));
+                }
+
+                // Expanding glowing accent indicator pill along bottom edge from center outward
+                if (hv > 0.02f) {
+                    int barW = Math.max(4, Math.round((mgW - 14) * hv));
+                    int barX = bx + (mgW - barW) / 2;
+                    int barY = mgY + mgH - 2;
+                    ravex.utility.render.KawaseBlur.drawRoundedSolid(
+                        graphics, barX, barY, barW, 2, 1,
+                        ColorUtility.applyAlpha(ColorUtility.withAlpha(cachedActiveColor, 235), hv * toolbarAnim));
+                }
+
+                if (ModuleManager.get(ClickGui.class).buttonOutlines || hv > 0.02f) {
+                    int idleBorder = ModuleManager.get(ClickGui.class).buttonOutlines
+                        ? ModuleManager.get(ClickGui.class).outlineColor
+                        : 0x00FFFFFF;
+                    int borderCol = ColorUtility.interpolate(
+                        idleBorder,
+                        ColorUtility.withAlpha(ColorUtility.brighter(cachedActiveColor, 0.35f), 235),
+                        hv
+                    );
+                    ravex.utility.render.KawaseBlur.drawRoundedOutline(graphics, bx, mgY, mgW, mgH, btnR, 1.0f + 0.25f * hv,
+                        ColorUtility.applyAlpha(borderCol, toolbarAnim));
                 }
 
                 int textW = FontRenderUtility.getStringWidth(labArr[i]);
-                int textY = (int) by + (mgH - FontRenderUtility.getFontHeight()) / 2;
+                int textY = mgY + (mgH - FontRenderUtility.getFontHeight()) / 2;
                 int textX = bx + (mgW - textW) / 2;
-                int textColor = ColorUtility.interpolate(0xFF808090, 0xFFFFFFFF, hv);
+                int textColor = ColorUtility.interpolate(0xFF9498AC, 0xFFFFFFFF, hv);
                 FontRenderUtility.drawString(graphics, labArr[i], textX, textY,
-                        ColorUtility.applyAlpha(textColor, toolbarAnim), false);
+                        ColorUtility.applyAlpha(textColor, toolbarAnim), hv > 0.25f);
+
+                tbPose.popMatrix();
             }
         } else {
             for (int i = 0; i < 5; i++) {
@@ -505,9 +606,7 @@ public class ClickGUI extends Screen {
             panel.render(graphics, mx, my, searchQuery);
         }
 
-        if (activeColorPalette == null) {
-            updateHoverCursor(mouseX, mouseY, mx, my);
-        }
+        updateHoverCursor(mouseX, mouseY, mx, my);
 
         pose.popMatrix();
 
@@ -656,56 +755,73 @@ public class ClickGUI extends Screen {
         if (openAnim <= 0.01f) return;
         float openA = Math.min(1f, Math.max(0f, openAnim));
 
+        long nowNanos = System.nanoTime();
+        float dt = lastSearchAnimNanos == 0L ? (1f / 60f) : Math.min(0.05f, (nowNanos - lastSearchAnimNanos) / 1_000_000_000f);
+        lastSearchAnimNanos = nowNanos;
+
+        float focusTarget = searchFocused ? 1.0f : 0.0f;
+        float focusStep = 1f - (float) Math.exp(-dt * (searchFocused ? 13f : 10f));
+        searchAnimProgress += (focusTarget - searchAnimProgress) * focusStep;
+        if (Math.abs(focusTarget - searchAnimProgress) < 0.003f) searchAnimProgress = focusTarget;
+        float focusEase = searchAnimProgress * searchAnimProgress * (3f - 2f * searchAnimProgress);
+
+        float expandTarget = (searchFocused || !searchQuery.isEmpty()) ? 1.0f : 0.0f;
+        float expandStep = 1f - (float) Math.exp(-dt * 11f);
+        searchExpandAnim += (expandTarget - searchExpandAnim) * expandStep;
+        if (Math.abs(expandTarget - searchExpandAnim) < 0.003f) searchExpandAnim = expandTarget;
+
         int barH = getSearchBarHeight();
         int barY = getSearchBarY();
-        int barW = Math.min(200, this.width - 60);
+        int barW = getSearchBarWidth();
         int barX = (this.width - barW) / 2;
-
-        float target = searchFocused ? 1.0f : 0.0f;
-        searchAnimProgress += (target - searchAnimProgress) * 0.14f;
-        if (Math.abs(target - searchAnimProgress) < 0.004f) searchAnimProgress = target;
-        float focus = searchAnimProgress;
-        float focusEase = focus * focus * (3f - 2f * focus);
-        searchCursorCounter++;
+        int radius = 10;
 
         int pAlpha = (int) ModuleManager.get(ravex.modules.client.ClickGui.class).panelOpacity;
         int active = ColorUtility.getActiveColor();
-        int bgAlpha = (int)(AnimationUtility.lerp(pAlpha, Math.min(pAlpha + 20, 255), focusEase) * openA);
-        int barBg = ColorUtility.withAlpha(ColorUtility.PANEL_BODY_END, bgAlpha);
-        Render2DUtility.drawPixelPerfectRound(graphics, barX, barY, barW, barH, 10, barBg);
+        boolean searchBlurred = ClickGui.isAcrylicBlurEnabled()
+            && ravex.utility.render.KawaseBlur.drawAcrylic(graphics, barX, barY, barW, barH, radius, openA);
+        float tintScale = searchBlurred ? 0.62f : 1.0f;
+        int bgAlpha = (int)(AnimationUtility.lerp(pAlpha * tintScale, Math.min(pAlpha * tintScale + 22f, 255f), focusEase) * openA);
+        int barBg = ColorUtility.withAlpha(ColorUtility.PANEL_BODY_END, Math.max(38, bgAlpha));
+        ravex.utility.render.KawaseBlur.drawRoundedSolid(graphics, barX, barY, barW, barH, radius, barBg);
 
-        int borderA = (int) (AnimationUtility.lerp(70, 255, focusEase) * openA);
-        Render2DUtility.drawPixelPerfectRoundBorder(graphics, barX - 1, barY - 1, barW + 2, barH + 2, 11, 1, ColorUtility.withAlpha(active, borderA));
-
-        int iconSize = 14;
-        Identifier searchTex = ravex.utility.render.TextureLoaderUtility.getSearchWhiteTexture();
-        if (searchTex != null) {
-            int iconX = barX + 8;
-            int iconY = barY + (barH - iconSize) / 2;
-            int iconColor = ColorUtility.withAlpha(0xFFFFFF, (int) (AnimationUtility.lerp(140, 255, focusEase) * openA));
-            graphics.blit(net.minecraft.client.renderer.RenderPipelines.GUI_TEXTURED, searchTex,
-                iconX, iconY, 0f, 0f, iconSize, iconSize, iconSize, iconSize, iconColor);
+        if (focusEase > 0.01f) {
+            int haloAlpha = Math.round(54 * focusEase * openA);
+            ravex.utility.render.KawaseBlur.drawRoundedOutline(graphics, barX - 1, barY - 1, barW + 2, barH + 2, radius + 1, 1.5f,
+                ColorUtility.withAlpha(active, haloAlpha));
         }
 
-        int textOffset = 8 + iconSize + 4;
-        String searchText = searchQuery;
-        int textY = barY + (barH - FontRenderUtility.getFontHeight()) / 2 + 1;
-        int textColor = ColorUtility.interpolate(0xFF606080, 0xFFD0D0E0, focusEase);
-        int placeholderColor = ColorUtility.withAlpha(0xFF606080, (int) ((1f - focusEase * 0.65f) * 200 * openA));
-        int maxTextW = barW - textOffset - 40;
-        if (searchText.isEmpty()) {
-            FontRenderUtility.drawString(graphics, ravex.utility.misc.LanguageUtility.t("gui_search_placeholder"), barX + textOffset, textY, placeholderColor, true);
-        } else {
-            String clipped = clipToWidth(searchText, maxTextW);
-            FontRenderUtility.drawString(graphics, clipped, barX + textOffset, textY, textColor, true);
-            if (searchFocused) {
-                int textW = FontRenderUtility.getStringWidth(clipped);
-                boolean cursorOn = (searchCursorCounter / 30) % 2 == 0;
-                float cursorPulse = cursorOn ? 1f : 0.25f;
-                int cursorAlpha = (int) (0xD0 * cursorPulse * openA);
-                graphics.fill(barX + textOffset + textW, textY - 1, barX + textOffset + 2 + textW, textY + FontRenderUtility.getFontHeight() + 1,
-                    ColorUtility.setAlpha(0xFFFFFF, cursorAlpha));
+        int borderCol = ColorUtility.interpolate(0xFFFFFFFF, ColorUtility.setAlpha(active, 255), 0.35f + 0.65f * focusEase);
+        int borderA = (int) (AnimationUtility.lerp(68, 230, focusEase) * openA);
+        ravex.utility.render.KawaseBlur.drawRoundedOutline(graphics, barX, barY, barW, barH, radius, 1.0f,
+            ColorUtility.withAlpha(borderCol, borderA));
+
+        if (focusEase > 0.02f) {
+            int underlineW = Math.round((barW - 28) * focusEase);
+            if (underlineW > 2) {
+                int ux = barX + (barW - underlineW) / 2;
+                int ua = Math.round(185 * focusEase * openA);
+                ravex.utility.render.KawaseBlur.drawRoundedSolid(graphics, ux, barY + barH - 2, underlineW, 1, 1,
+                    ColorUtility.withAlpha(active, ua));
             }
+        }
+
+        int iconSize = 13;
+        Identifier searchTex = ravex.utility.render.TextureLoaderUtility.getSearchWhiteTexture();
+        if (searchTex != null) {
+            float iconCx = barX + 9 + iconSize * 0.5f;
+            float iconCy = barY + barH * 0.5f;
+            float iconScale = 1.0f + 0.07f * focusEase;
+            int tintedIcon = ColorUtility.interpolate(0xFFB6BED0, ColorUtility.setAlpha(active, 255), focusEase * 0.75f);
+            int iconColor = ColorUtility.withAlpha(tintedIcon, (int) (AnimationUtility.lerp(155, 255, focusEase) * openA));
+            var pose = graphics.pose();
+            pose.pushMatrix();
+            pose.translate(iconCx, iconCy);
+            pose.scale(iconScale, iconScale);
+            pose.translate(-iconSize * 0.5f, -iconSize * 0.5f);
+            graphics.blit(net.minecraft.client.renderer.RenderPipelines.GUI_TEXTURED, searchTex,
+                0, 0, 0f, 0f, iconSize, iconSize, iconSize, iconSize, iconColor);
+            pose.popMatrix();
         }
 
         int resultCount = 0;
@@ -714,19 +830,164 @@ public class ClickGUI extends Screen {
                 resultCount += panel.getMatchCount(searchQuery);
             }
         }
-        float resultTarget = (!searchQuery.isEmpty() && resultCount > 0) ? 1.0f : 0.0f;
-        searchResultAnim += (resultTarget - searchResultAnim) * 0.12f;
-        if (Math.abs(resultTarget - searchResultAnim) < 0.004f) searchResultAnim = resultTarget;
-        if (searchResultAnim > 0.01f) {
+        float resultTarget = !searchQuery.isEmpty() ? 1.0f : 0.0f;
+        float resultStep = 1f - (float) Math.exp(-dt * 14f);
+        searchResultAnim += (resultTarget - searchResultAnim) * resultStep;
+        if (Math.abs(resultTarget - searchResultAnim) < 0.003f) searchResultAnim = resultTarget;
+        float chipEase = searchResultAnim * searchResultAnim * (3f - 2f * searchResultAnim);
+
+        int textOffset = 9 + iconSize + 6;
+        clampSearchSelection();
+        String searchText = searchQuery;
+        int fontH = FontRenderUtility.getFontHeight();
+        int textY = barY + (barH - fontH) / 2 + 1;
+        int textColor = ColorUtility.withAlpha(ColorUtility.interpolate(0xFFB8C0D4, 0xFFF4F7FF, focusEase), Math.round(255 * openA));
+        int placeholderShift = Math.round(focusEase * 3f);
+        int placeholderColor = ColorUtility.withAlpha(0xFF8A93AA, (int) ((1f - focusEase * 0.48f) * 205 * openA));
+        int rightReserve = 12 + Math.round(chipEase * 30f);
+        int maxTextW = Math.max(24, barW - textOffset - rightReserve);
+
+        float caretWave = (float) (0.5 + 0.5 * Math.sin(System.currentTimeMillis() * 0.0065));
+        float caretAlphaF = (0.28f + 0.72f * caretWave) * focusEase * openA;
+        int caretColor = ColorUtility.withAlpha(ColorUtility.interpolate(0xFFFFFFFF, ColorUtility.setAlpha(active, 255), 0.35f), Math.round(caretAlphaF * 235));
+
+        int textStartX = barX + textOffset;
+        if (searchText.isEmpty()) {
+            searchScrollX = 0;
+            FontRenderUtility.drawString(graphics, ravex.utility.misc.LanguageUtility.t("gui_search_placeholder"),
+                textStartX + placeholderShift, textY, placeholderColor, true);
+            if (searchFocused && caretAlphaF > 0.03f) {
+                ravex.utility.render.KawaseBlur.drawRoundedSolid(graphics, textStartX, textY - 1, 1, fontH + 1, 1, caretColor);
+            }
+        } else {
+            updateSearchScroll(maxTextW);
+            Render2DUtility.pushScissor(graphics, textStartX - 1, barY + 2, maxTextW + 3, barH - 4);
+            int drawX = textStartX - searchScrollX;
+            if (searchFocused && hasSearchSelection()) {
+                int selStart = Math.min(searchCursor, searchSelAnchor);
+                int selEnd = Math.max(searchCursor, searchSelAnchor);
+                int sx1 = drawX + FontRenderUtility.getStringWidth(searchText.substring(0, selStart));
+                int sx2 = drawX + FontRenderUtility.getStringWidth(searchText.substring(0, selEnd));
+                int selW = Math.max(2, sx2 - sx1);
+                ravex.utility.render.KawaseBlur.drawRoundedSolid(graphics, sx1 - 1, textY - 2, selW + 2, fontH + 2, 3,
+                    ColorUtility.withAlpha(active, Math.round(118 * openA)));
+            }
+            FontRenderUtility.drawString(graphics, searchText, drawX, textY, textColor, true);
+            if (searchFocused && caretAlphaF > 0.03f) {
+                int caretX = drawX + FontRenderUtility.getStringWidth(searchText.substring(0, searchCursor));
+                ravex.utility.render.KawaseBlur.drawRoundedSolid(graphics, caretX, textY - 1, 1, fontH + 1, 1, caretColor);
+            }
+            Render2DUtility.popScissor(graphics);
+        }
+
+        if (chipEase > 0.01f) {
             String countText = String.valueOf(resultCount);
             int cw = FontRenderUtility.getStringWidth(countText);
-            int ra = (int) (searchResultAnim * 200 * openA);
-            int countColor = ColorUtility.withAlpha(ColorUtility.interpolate(0xFFA0A0C0, ColorUtility.setAlpha(active, 255), searchResultAnim), ra);
-            FontRenderUtility.drawString(graphics, countText, barX + barW - cw - 8, textY, countColor, true);
-            int sepA = (int) (searchResultAnim * 140 * openA);
-            graphics.fill(barX + barW - cw - 11, textY - 1, barX + barW - cw - 9, textY + FontRenderUtility.getFontHeight() + 1,
-                ColorUtility.withAlpha(active, sepA));
+            int chipPadX = 5;
+            int chipW = Math.max(16, cw + chipPadX * 2);
+            int chipH = 13;
+            int slideOffset = Math.round((1f - chipEase) * 8f);
+            int chipX = barX + barW - chipW - 5 + slideOffset;
+            int chipY = barY + (barH - chipH) / 2;
+            int chipBase = resultCount > 0 ? ColorUtility.setAlpha(active, 255) : 0xFFE85D68;
+            int chipBg = ColorUtility.withAlpha(chipBase, Math.round(chipEase * 52 * openA));
+            int chipBorder = ColorUtility.withAlpha(chipBase, Math.round(chipEase * 155 * openA));
+            int chipTextCol = ColorUtility.withAlpha(resultCount > 0 ? 0xFFF2F6FF : 0xFFFFB4BA, Math.round(chipEase * 240 * openA));
+            ravex.utility.render.KawaseBlur.drawRoundedSolid(graphics, chipX, chipY, chipW, chipH, 6, chipBg);
+            ravex.utility.render.KawaseBlur.drawRoundedOutline(graphics, chipX, chipY, chipW, chipH, 6, 0.9f, chipBorder);
+            FontRenderUtility.drawString(graphics, countText, chipX + (chipW - cw) / 2, chipY + (chipH - fontH) / 2 + 1, chipTextCol, true);
         }
+    }
+
+    private void clampSearchSelection() {
+        int len = searchQuery == null ? 0 : searchQuery.length();
+        if (searchQuery == null) searchQuery = "";
+        searchCursor = Math.max(0, Math.min(len, searchCursor));
+        searchSelAnchor = Math.max(0, Math.min(len, searchSelAnchor));
+    }
+
+    private boolean hasSearchSelection() {
+        return searchCursor != searchSelAnchor;
+    }
+
+    private String getSelectedSearchText() {
+        clampSearchSelection();
+        if (!hasSearchSelection()) return "";
+        int a = Math.min(searchCursor, searchSelAnchor);
+        int b = Math.max(searchCursor, searchSelAnchor);
+        return searchQuery.substring(a, b);
+    }
+
+    private void deleteSearchSelection() {
+        clampSearchSelection();
+        if (!hasSearchSelection()) return;
+        int a = Math.min(searchCursor, searchSelAnchor);
+        int b = Math.max(searchCursor, searchSelAnchor);
+        searchQuery = searchQuery.substring(0, a) + searchQuery.substring(b);
+        searchCursor = a;
+        searchSelAnchor = a;
+    }
+
+    private void insertSearchText(String text) {
+        if (text == null || text.isEmpty()) return;
+        clampSearchSelection();
+        if (hasSearchSelection()) deleteSearchSelection();
+        searchQuery = searchQuery.substring(0, searchCursor) + text + searchQuery.substring(searchCursor);
+        searchCursor += text.length();
+        searchSelAnchor = searchCursor;
+    }
+
+    private void updateSearchScroll(int maxTextW) {
+        clampSearchSelection();
+        int totalW = FontRenderUtility.getStringWidth(searchQuery);
+        if (totalW <= maxTextW) {
+            searchScrollX = 0;
+            return;
+        }
+        int cursorW = FontRenderUtility.getStringWidth(searchQuery.substring(0, searchCursor));
+        if (cursorW - searchScrollX > maxTextW - 4) {
+            searchScrollX = cursorW - (maxTextW - 4);
+        } else if (cursorW - searchScrollX < 4) {
+            searchScrollX = Math.max(0, cursorW - 4);
+        }
+        int maxScroll = Math.max(0, totalW - maxTextW + 4);
+        searchScrollX = Math.max(0, Math.min(maxScroll, searchScrollX));
+    }
+
+    private int getSearchTextStartX() {
+        int barW = getSearchBarWidth();
+        int barX = (this.width - barW) / 2;
+        return barX + 9 + 13 + 6;
+    }
+
+    private int searchIndexAtX(double mouseX) {
+        clampSearchSelection();
+        if (searchQuery.isEmpty()) return 0;
+        double localX = mouseX - (getSearchTextStartX() - searchScrollX);
+        if (localX <= 0) return 0;
+        int prevW = 0;
+        for (int i = 1; i <= searchQuery.length(); i++) {
+            int curW = FontRenderUtility.getStringWidth(searchQuery.substring(0, i));
+            double mid = (prevW + curW) * 0.5;
+            if (localX < mid) return i - 1;
+            prevW = curW;
+        }
+        return searchQuery.length();
+    }
+
+    private int findPrevWord(int idx) {
+        int i = Math.max(0, Math.min(searchQuery.length(), idx));
+        while (i > 0 && Character.isWhitespace(searchQuery.charAt(i - 1))) i--;
+        while (i > 0 && !Character.isWhitespace(searchQuery.charAt(i - 1))) i--;
+        return i;
+    }
+
+    private int findNextWord(int idx) {
+        int len = searchQuery.length();
+        int i = Math.max(0, Math.min(len, idx));
+        while (i < len && !Character.isWhitespace(searchQuery.charAt(i))) i++;
+        while (i < len && Character.isWhitespace(searchQuery.charAt(i))) i++;
+        return i;
     }
 
     private static String clipToWidth(String s, int maxWidth) {
@@ -755,15 +1016,38 @@ public class ClickGUI extends Screen {
         double mx = (event.x() - cx) / finalScale + cx;
         double my = (event.y() - cy) / finalScale + cy;
 
-        int barW = Math.min(200, this.width - 60);
+        int barW = getSearchBarWidth();
         int barX = (this.width - barW) / 2;
         int barH = getSearchBarHeight();
         int barY = getSearchBarY();
 
         if (event.x() >= barX && event.x() <= barX + barW && event.y() >= barY && event.y() <= barY + barH) {
             searchFocused = true;
+            if (event.button() == 0) {
+                long nowMs = System.currentTimeMillis();
+                int idx = searchIndexAtX(event.x());
+                boolean shiftDown = GLFW.glfwGetKey(this.minecraft.getWindow().handle(), GLFW.GLFW_KEY_LEFT_SHIFT) == GLFW.GLFW_PRESS
+                    || GLFW.glfwGetKey(this.minecraft.getWindow().handle(), GLFW.GLFW_KEY_RIGHT_SHIFT) == GLFW.GLFW_PRESS;
+                if (nowMs - lastSearchClickMs < 320L && !searchQuery.isEmpty()) {
+                    searchSelAnchor = 0;
+                    searchCursor = searchQuery.length();
+                    searchDragging = false;
+                    lastSearchClickMs = 0L;
+                } else if (shiftDown) {
+                    searchCursor = idx;
+                    searchDragging = true;
+                    lastSearchClickMs = nowMs;
+                } else {
+                    searchCursor = idx;
+                    searchSelAnchor = idx;
+                    searchDragging = true;
+                    lastSearchClickMs = nowMs;
+                }
+            }
             return true;
         }
+        searchFocused = false;
+        searchDragging = false;
 
         if (bindingModuleButton != null) {
             return super.mouseClicked(event, handled);
@@ -815,17 +1099,43 @@ public class ClickGUI extends Screen {
     }
 
     private void updateHoverCursor(int rawX, int rawY, int mx, int my) {
-        if (bindingModuleButton != null) {
+        if (activeColorPalette != null) {
+            if (activeColorPalette.wantsIbeamCursor(rawX, rawY)) {
+                ravex.utility.misc.CursorUtility.setIbeam();
+            } else {
+                ravex.utility.misc.CursorUtility.reset();
+            }
+            return;
+        }
+        if (bindingModuleButton != null || activeKeybindElement != null) {
             // crosshair while waiting for a key bind
             ravex.utility.misc.CursorUtility.setCrosshair();
             return;
         }
+        if (activeNumberParameterElement != null && activeNumberParameterElement.wantsIbeamCursor(mx, my)) {
+            ravex.utility.misc.CursorUtility.setIbeam();
+            return;
+        }
+        if (activeStringParameterElement != null && activeStringParameterElement.wantsIbeamCursor(mx, my)) {
+            ravex.utility.misc.CursorUtility.setIbeam();
+            return;
+        }
+        if (searchDragging) {
+            ravex.utility.misc.CursorUtility.setIbeam();
+            return;
+        }
         if (searchBarOpenAnim > 0.5f) {
-            int barW = Math.min(200, this.width - 60);
+            int barW = getSearchBarWidth();
             int barX = (this.width - barW) / 2;
             int barH = getSearchBarHeight();
             int barY = getSearchBarY();
             if (rawX >= barX && rawX <= barX + barW && rawY >= barY && rawY <= barY + barH) {
+                ravex.utility.misc.CursorUtility.setIbeam();
+                return;
+            }
+        }
+        for (CategoryPanel panel : panels) {
+            if (panel.wantsIbeamCursor(mx, my)) {
                 ravex.utility.misc.CursorUtility.setIbeam();
                 return;
             }
@@ -854,10 +1164,14 @@ public class ClickGUI extends Screen {
 
         boolean ctrlPressed = (GLFW.glfwGetKey(this.minecraft.getWindow().handle(), GLFW.GLFW_KEY_LEFT_CONTROL) == GLFW.GLFW_PRESS) ||
                              (GLFW.glfwGetKey(this.minecraft.getWindow().handle(), GLFW.GLFW_KEY_RIGHT_CONTROL) == GLFW.GLFW_PRESS);
+        boolean shiftPressed = (GLFW.glfwGetKey(this.minecraft.getWindow().handle(), GLFW.GLFW_KEY_LEFT_SHIFT) == GLFW.GLFW_PRESS) ||
+                              (GLFW.glfwGetKey(this.minecraft.getWindow().handle(), GLFW.GLFW_KEY_RIGHT_SHIFT) == GLFW.GLFW_PRESS);
 
         if (ctrlPressed && key == GLFW.GLFW_KEY_F) {
             searchFocused = true;
-            searchQuery = "";
+            clampSearchSelection();
+            searchSelAnchor = 0;
+            searchCursor = searchQuery.length();
             return true;
         }
 
@@ -888,46 +1202,138 @@ public class ClickGUI extends Screen {
         }
 
         if (activeNumberParameterElement != null) {
-            if (key == GLFW.GLFW_KEY_ESCAPE || key == GLFW.GLFW_KEY_ENTER) {
+            if (key == GLFW.GLFW_KEY_ESCAPE) {
+                activeNumberParameterElement.cancelInput();
+                activeNumberParameterElement = null;
+                return true;
+            }
+            if (key == GLFW.GLFW_KEY_ENTER || key == GLFW.GLFW_KEY_KP_ENTER) {
                 activeNumberParameterElement.applyInput();
                 activeNumberParameterElement = null;
                 return true;
             }
-            if (key == GLFW.GLFW_KEY_BACKSPACE) {
-                activeNumberParameterElement.removeLastChar();
-                return true;
-            }
+            activeNumberParameterElement.handleNumberKey(key);
             return true;
         }
 
         if (activeStringParameterElement != null) {
-            ravex.parameter.StringParameter sp = (ravex.parameter.StringParameter) activeStringParameterElement.getParameter();
-            if (key == GLFW.GLFW_KEY_ESCAPE || key == GLFW.GLFW_KEY_ENTER) {
+            if (key == GLFW.GLFW_KEY_ESCAPE || key == GLFW.GLFW_KEY_ENTER || key == GLFW.GLFW_KEY_KP_ENTER) {
+                activeStringParameterElement.stopTextDrag();
                 activeStringParameterElement = null;
                 return true;
             }
-            if (key == GLFW.GLFW_KEY_BACKSPACE) {
-                String val = sp.getValue();
-                if (!val.isEmpty()) {
-                    sp.setValue(val.substring(0, val.length() - 1));
-                }
-                return true;
-            }
+            activeStringParameterElement.handleStringKey(key);
             return true;
         }
 
         if (searchFocused) {
+            clampSearchSelection();
             if (key == GLFW.GLFW_KEY_ESCAPE) {
                 searchFocused = false;
+                searchDragging = false;
                 searchQuery = "";
+                searchCursor = 0;
+                searchSelAnchor = 0;
+                searchScrollX = 0;
                 return true;
             }
-            if (key == GLFW.GLFW_KEY_BACKSPACE && !searchQuery.isEmpty()) {
-                searchQuery = searchQuery.substring(0, searchQuery.length() - 1);
-                return true;
-            }
-            if (key == GLFW.GLFW_KEY_ENTER) {
+            if (key == GLFW.GLFW_KEY_ENTER || key == GLFW.GLFW_KEY_KP_ENTER) {
                 searchFocused = false;
+                searchDragging = false;
+                return true;
+            }
+            if (ctrlPressed) {
+                if (key == GLFW.GLFW_KEY_A) {
+                    searchSelAnchor = 0;
+                    searchCursor = searchQuery.length();
+                    return true;
+                }
+                if (key == GLFW.GLFW_KEY_C) {
+                    String toCopy = hasSearchSelection() ? getSelectedSearchText() : searchQuery;
+                    if (!toCopy.isEmpty()) {
+                        this.minecraft.keyboardHandler.setClipboard(toCopy);
+                    }
+                    return true;
+                }
+                if (key == GLFW.GLFW_KEY_X) {
+                    if (hasSearchSelection()) {
+                        this.minecraft.keyboardHandler.setClipboard(getSelectedSearchText());
+                        deleteSearchSelection();
+                    } else if (!searchQuery.isEmpty()) {
+                        this.minecraft.keyboardHandler.setClipboard(searchQuery);
+                        searchQuery = "";
+                        searchCursor = 0;
+                        searchSelAnchor = 0;
+                        searchScrollX = 0;
+                    }
+                    return true;
+                }
+                if (key == GLFW.GLFW_KEY_V) {
+                    String clip = this.minecraft.keyboardHandler.getClipboard();
+                    if (clip != null && !clip.isEmpty()) {
+                        StringBuilder clean = new StringBuilder();
+                        for (int i = 0; i < clip.length(); i++) {
+                            char ch = clip.charAt(i);
+                            if (ch >= 32 && ch != 127) clean.append(ch);
+                        }
+                        insertSearchText(clean.toString());
+                    }
+                    return true;
+                }
+            }
+            if (key == GLFW.GLFW_KEY_LEFT) {
+                if (!shiftPressed && hasSearchSelection()) {
+                    int start = Math.min(searchCursor, searchSelAnchor);
+                    searchCursor = start;
+                    searchSelAnchor = start;
+                } else {
+                    int next = ctrlPressed ? findPrevWord(searchCursor) : Math.max(0, searchCursor - 1);
+                    searchCursor = next;
+                    if (!shiftPressed) searchSelAnchor = searchCursor;
+                }
+                return true;
+            }
+            if (key == GLFW.GLFW_KEY_RIGHT) {
+                if (!shiftPressed && hasSearchSelection()) {
+                    int end = Math.max(searchCursor, searchSelAnchor);
+                    searchCursor = end;
+                    searchSelAnchor = end;
+                } else {
+                    int next = ctrlPressed ? findNextWord(searchCursor) : Math.min(searchQuery.length(), searchCursor + 1);
+                    searchCursor = next;
+                    if (!shiftPressed) searchSelAnchor = searchCursor;
+                }
+                return true;
+            }
+            if (key == GLFW.GLFW_KEY_HOME) {
+                searchCursor = 0;
+                if (!shiftPressed) searchSelAnchor = 0;
+                return true;
+            }
+            if (key == GLFW.GLFW_KEY_END) {
+                searchCursor = searchQuery.length();
+                if (!shiftPressed) searchSelAnchor = searchCursor;
+                return true;
+            }
+            if (key == GLFW.GLFW_KEY_BACKSPACE) {
+                if (hasSearchSelection()) {
+                    deleteSearchSelection();
+                } else if (searchCursor > 0) {
+                    int delFrom = ctrlPressed ? findPrevWord(searchCursor) : searchCursor - 1;
+                    searchQuery = searchQuery.substring(0, delFrom) + searchQuery.substring(searchCursor);
+                    searchCursor = delFrom;
+                    searchSelAnchor = delFrom;
+                }
+                return true;
+            }
+            if (key == GLFW.GLFW_KEY_DELETE) {
+                if (hasSearchSelection()) {
+                    deleteSearchSelection();
+                } else if (searchCursor < searchQuery.length()) {
+                    int delTo = ctrlPressed ? findNextWord(searchCursor) : searchCursor + 1;
+                    searchQuery = searchQuery.substring(0, searchCursor) + searchQuery.substring(delTo);
+                    searchSelAnchor = searchCursor;
+                }
                 return true;
             }
             return true;
@@ -962,21 +1368,11 @@ public class ClickGUI extends Screen {
             return true;
         }
         if (activeNumberParameterElement != null) {
-            String text = event.codepointAsString();
-            if (!text.isEmpty()) {
-                char ch = text.charAt(0);
-                if ((ch >= '0' && ch <= '9') || ch == '.' || ch == '-') {
-                    activeNumberParameterElement.appendChar(ch);
-                }
-            }
+            activeNumberParameterElement.handleNumberChar(event.codepointAsString());
             return true;
         }
         if (activeStringParameterElement != null) {
-            ravex.parameter.StringParameter sp = (ravex.parameter.StringParameter) activeStringParameterElement.getParameter();
-            String text = event.codepointAsString();
-            if (!text.isEmpty() && text.charAt(0) >= 32 && text.charAt(0) < 127) {
-                sp.setValue(sp.getValue() + text);
-            }
+            activeStringParameterElement.handleStringChar(event.codepointAsString());
             return true;
         }
         if (searchFocused) {
@@ -984,11 +1380,34 @@ public class ClickGUI extends Screen {
             // any printable char, so Cyrillic can be typed straight into search
             // searchUtility handles layout swap, translit and diacritics itself
             if (!text.isEmpty() && text.charAt(0) >= 32 && text.charAt(0) != 127) {
-                searchQuery += text;
+                insertSearchText(text);
             }
             return true;
         }
         return super.charTyped(event);
+    }
+
+    @Override
+    public boolean mouseDragged(MouseButtonEvent event, double dragX, double dragY) {
+        if (activeColorPalette != null) {
+            return activeColorPalette.mouseDragged(event.x(), event.button());
+        }
+        if (searchFocused && searchDragging && event.button() == 0) {
+            searchCursor = searchIndexAtX(event.x());
+            return true;
+        }
+        if (activeNumberParameterElement != null || activeStringParameterElement != null) {
+            float finalScale = getAdaptiveScale();
+            float cx = this.width / 2.0f;
+            double mx = (event.x() - cx) / finalScale + cx;
+            if (activeNumberParameterElement != null && activeNumberParameterElement.handleTextMouseDragged(mx, event.button())) {
+                return true;
+            }
+            if (activeStringParameterElement != null && activeStringParameterElement.handleTextMouseDragged(mx, event.button())) {
+                return true;
+            }
+        }
+        return super.mouseDragged(event, dragX, dragY);
     }
 
     @Override
@@ -1022,6 +1441,10 @@ public class ClickGUI extends Screen {
 
     @Override
     public boolean mouseReleased(MouseButtonEvent event) {
+        searchDragging = false;
+        if (activeColorPalette != null) activeColorPalette.mouseReleased();
+        if (activeNumberParameterElement != null) activeNumberParameterElement.stopTextDrag();
+        if (activeStringParameterElement != null) activeStringParameterElement.stopTextDrag();
         if (layoutDirty) {
             saveLayout();
             layoutDirty = false;
@@ -1118,16 +1541,23 @@ public class ClickGUI extends Screen {
     }
 
     public static void drawDescriptionBackground(GuiGraphics graphics, int x, int y, int w, int h, float alpha) {
+        drawDescriptionBackground(graphics, x, y, w, h, alpha, ClickGui.isAcrylicBlurEnabled());
+    }
+
+    public static void drawDescriptionBackground(GuiGraphics graphics, int x, int y, int w, int h, float alpha, boolean allowBlur) {
         if (alpha <= 0f || w <= 0 || h <= 0) return;
         ClickGui cfg = ModuleManager.get(ClickGui.class);
-        int bgAlpha = (int) (cfg.descriptionOpacity * alpha * DESCRIPTION_BG_ALPHA_SCALE);
+        int radius = Math.min(6, Math.min(w, h) / 2);
+        boolean blurred = allowBlur && ravex.utility.render.KawaseBlur.drawAcrylic(graphics, x, y, w, h, radius, alpha);
+        int rawAlpha = (int) (cfg.descriptionOpacity * alpha * DESCRIPTION_BG_ALPHA_SCALE);
+        int bgAlpha = blurred ? Math.max((int) (54f * alpha), Math.round(rawAlpha * 0.66f)) : rawAlpha;
         if (bgAlpha > 0) {
-            Render2DUtility.drawRound(graphics, x, y, w, h, 4,
-                ColorUtility.setAlpha(0x000A0A14, bgAlpha));
+            ravex.utility.render.KawaseBlur.drawRoundedSolid(graphics, x, y, w, h, radius,
+                ColorUtility.setAlpha(0x000A0C16, Math.min(255, bgAlpha)));
         }
         if (cfg.outlines) {
-            Render2DUtility.drawSmoothRoundOutline(graphics, x, y, w, h, 4, 1,
-                ColorUtility.applyAlpha(cfg.outlineColor, alpha / 2f));
+            ravex.utility.render.KawaseBlur.drawRoundedOutline(graphics, x, y, w, h, radius, 1.0f,
+                ColorUtility.applyAlpha(cfg.outlineColor, Math.min(1.0f, alpha * 0.72f)));
         }
     }
 
@@ -1194,8 +1624,8 @@ public class ClickGUI extends Screen {
         return lines;
     }
 
-    private void renderStars(GuiGraphics graphics) {
-        if (this.width <= 0 || this.height <= 0) return;
+    private void renderStars(GuiGraphics graphics, float appearAnim) {
+        if (this.width <= 0 || this.height <= 0 || appearAnim <= 0.01f) return;
 
         var gp = ModuleManager.get(ravex.modules.client.GuiParticles.class);
         int count = (int) gp.amount;
@@ -1210,6 +1640,8 @@ public class ClickGUI extends Screen {
             || Math.abs(pSpeed - lastParticleSpeed) > 0.01f
             || Math.abs(pSize - lastParticleSize) > 0.01f;
 
+        boolean isSnow = "Snow".equals(pType);
+
         if (reinit) {
             starsInit = true;
             lastParticleType = pType;
@@ -1220,10 +1652,17 @@ public class ClickGUI extends Screen {
                 starX[i]     = rng.nextFloat() * this.width;
                 starY[i]     = rng.nextFloat() * this.height;
                 float s = 0.5f + rng.nextFloat() * 1.5f;
-                starVx[i]    = (rng.nextFloat() - 0.5f) * 0.15f * s * pSpeed;
-                starVy[i]    = (rng.nextFloat() - 0.5f) * 0.15f * s * pSpeed;
-                starAlpha[i] = 0.15f + rng.nextFloat() * 0.30f;
-                starSize[i]  = Math.max(0.5f, 1f + rng.nextFloat() * 4f + (pSize - 3f));
+                if (isSnow) {
+                    starVx[i] = (rng.nextFloat() - 0.5f) * 0.035f * s * pSpeed;
+                    starVy[i] = (0.045f + rng.nextFloat() * 0.065f) * s * pSpeed;
+                    starAlpha[i] = 0.40f + rng.nextFloat() * 0.45f;
+                    starSize[i]  = Math.max(2.0f, 2.5f + rng.nextFloat() * 4.5f + (pSize - 3f));
+                } else {
+                    starVx[i] = (rng.nextFloat() - 0.5f) * 0.15f * s * pSpeed;
+                    starVy[i] = (rng.nextFloat() - 0.5f) * 0.15f * s * pSpeed;
+                    starAlpha[i] = 0.15f + rng.nextFloat() * 0.30f;
+                    starSize[i]  = Math.max(0.5f, 1f + rng.nextFloat() * 4f + (pSize - 3f));
+                }
             }
         }
 
@@ -1239,24 +1678,45 @@ public class ClickGUI extends Screen {
         int pB = pColor & 0xFF;
 
         for (int i = 0; i < count; i++) {
-            starX[i] += starVx[i] * dt;
-            starY[i] += starVy[i] * dt;
+            if (isSnow) {
+                float sway = (float) Math.sin(now * 0.0014 + i * 1.9) * 0.025f * pSpeed;
+                starX[i] += (starVx[i] + sway) * dt;
+                starY[i] += starVy[i] * dt;
+            } else {
+                starX[i] += starVx[i] * dt;
+                starY[i] += starVy[i] * dt;
+            }
 
-            if (starX[i] < 0)            starX[i] += this.width;
-            if (starX[i] > this.width)   starX[i] -= this.width;
-            if (starY[i] < 0)            starY[i] += this.height;
-            if (starY[i] > this.height)  starY[i] -= this.height;
+            if (starX[i] < -16)               starX[i] += this.width + 32;
+            if (starX[i] > this.width + 16)   starX[i] -= this.width + 32;
+            if (starY[i] < -16)               starY[i] += this.height + 32;
+            if (starY[i] > this.height + 16)  starY[i] -= this.height + 32;
 
             float pulse = (float)(Math.sin(now * 0.0015 + i * 1.7) * 0.5 + 0.5);
-            float currentAlpha = 0.15f + pulse * 0.30f;
+            float currentAlpha = (isSnow ? (starAlpha[i] * (0.82f + 0.18f * pulse)) : (0.15f + pulse * 0.30f)) * appearAnim;
 
-            int alpha = (int)(currentAlpha * 255);
+            int alpha = Math.max(0, Math.min(255, (int)(currentAlpha * 255)));
+            if (alpha <= 1) continue;
+            float sizeMul = 0.55f + 0.45f * appearAnim;
             int sx = (int) starX[i];
             int sy = (int) starY[i];
-            int sz = Math.max(4, (int)(starSize[i] * 2));
+            int sz = Math.max(3, Math.round(starSize[i] * 2f * sizeMul));
 
             if (particleTex != null) {
-                graphics.blit(particleTex, sx, sy, sx + sz, sy + sz, 0.0f, 1.0f, 0.0f, 1.0f);
+                if (isSnow) {
+                    float rot = (float) ((now * 0.0005 * (0.6 + (i % 5) * 0.2) * ((i & 1) == 0 ? 1 : -1)) + i);
+                    var pose = graphics.pose();
+                    pose.pushMatrix();
+                    pose.translate(starX[i] + sz * 0.5f, starY[i] + sz * 0.5f);
+                    pose.rotate(rot);
+                    pose.translate(-sz * 0.5f, -sz * 0.5f);
+                    graphics.blit(net.minecraft.client.renderer.RenderPipelines.GUI_TEXTURED, particleTex,
+                        0, 0, 0f, 0f, sz, sz, sz, sz, (alpha << 24) | 0x00FFFFFF);
+                    pose.popMatrix();
+                } else {
+                    graphics.blit(net.minecraft.client.renderer.RenderPipelines.GUI_TEXTURED, particleTex,
+                        sx, sy, 0f, 0f, sz, sz, sz, sz, (alpha << 24) | 0x00FFFFFF);
+                }
             } else {
                 int col = (alpha << 24) | (pR << 16) | (pG << 8) | pB;
                 graphics.fill(sx, sy, sx + sz, sy + sz, col);

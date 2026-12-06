@@ -48,6 +48,7 @@ public abstract class MixinTitleScreen extends Screen {
 
     private static final Identifier VERSION_3D_ID = Identifier.fromNamespaceAndPath("ravex", "version_3d");
     private static String version3DText;
+    private static int version3DAccent;
     private static int version3DTexW;
     private static int version3DTexH;
     private static float version3DContentX;
@@ -136,16 +137,25 @@ public abstract class MixinTitleScreen extends Screen {
         ).bounds(this.width / 2 + 104, this.height / 4 + 72, 100, 20).build());
 
         int cornerX = 8;
-        int cornerY = this.height - 56;
+        int cornerY = this.height - 80;
+        this.addRenderableWidget(Button.builder(
+            Component.literal("Website"),
+            btn -> {
+                try {
+                    net.minecraft.util.Util.getPlatform().openUri("https://ravex-community.vercel.app/");
+                } catch (Throwable ignored) {}
+            }
+        ).bounds(cornerX, cornerY, 110, 20).build());
+
         this.addRenderableWidget(Button.builder(
             Component.literal(ravex.utility.misc.LanguageUtility.t("cl_button")),
             btn -> MinecraftWrapper.getInstance().setScreen(new ravex.gui.changelog.ChangelogScreen((TitleScreen)(Object)this))
-        ).bounds(cornerX, cornerY, 110, 20).build());
+        ).bounds(cornerX, cornerY + 24, 110, 20).build());
 
         this.addRenderableWidget(Button.builder(
             Component.literal(ravex.utility.misc.LanguageUtility.t("upd_button")),
             btn -> MinecraftWrapper.getInstance().setScreen(new ravex.gui.update.UpdateScreen((TitleScreen)(Object)this))
-        ).bounds(cornerX, cornerY + 24, 110, 20).build());
+        ).bounds(cornerX, cornerY + 48, 110, 20).build());
 
         for (GuiEventListener child : java.util.List.copyOf(this.children())) {
             if (child instanceof Button button) {
@@ -170,7 +180,18 @@ public abstract class MixinTitleScreen extends Screen {
         String path = "/assets/ravex/textures/ravexv2.png";
         try (InputStream stream = MixinTitleScreen.class.getResourceAsStream(path)) {
             if (stream == null) return;
-            NativeImage image = NativeImage.read(stream);
+            BufferedImage src = javax.imageio.ImageIO.read(stream);
+            if (src == null) return;
+            // Bleed edge RGB into transparent pixels so GPU linear filtering never produces white fringe
+            BufferedImage clean = ravex.utility.render.MenuBackgroundUtility.bleedAlphaEdges(src, 4);
+            int w = clean.getWidth();
+            int h = clean.getHeight();
+            NativeImage image = new NativeImage(w, h, false);
+            for (int y = 0; y < h; y++) {
+                for (int x = 0; x < w; x++) {
+                    image.setPixel(x, y, clean.getRGB(x, y));
+                }
+            }
             DynamicTexture tex = new DynamicTexture(() -> "ravexv2_menu", image);
             Render2DUtility.setLinearSampler(tex);
             MinecraftWrapper.getWrapper().getTextureManager().register(RAVEX_LOGO, tex);
@@ -190,82 +211,138 @@ public abstract class MixinTitleScreen extends Screen {
         return new java.awt.Font(java.awt.Font.SANS_SERIF, java.awt.Font.BOLD, (int) size);
     }
 
-    private void ravex$ensureVersion3D(String text) {
-        if (version3DLoaded && text.equals(version3DText)) return;
+    private void ravex$ensureVersion3D(String text, int accentRgb) {
+        if (version3DLoaded && text.equals(version3DText) && accentRgb == version3DAccent) return;
 
-        int fontSize = 72;
-        int depth = 14;
-        int outline = 5;
-        int shadow = 10;
-        int pad = depth + outline + shadow + 12;
+        // 3x scale = exact 1:1 physical pixels on 2K (GUI scale 3) and crisp 1.5x supersampling on 1080p (GUI scale 2)
+        final int ss = 3;
+        final float fontSize = 27.0f;
+        final int pillH = 13 * ss; // 39px
+        final int padX = 7 * ss;   // 21px
+        final int dotD = 4 * ss;   // 12px
+        final int dotGap = 4 * ss; // 12px
+        final int glowPad = 6 * ss; // 18px outer margin for soft neon bloom
+
+        int ar = (accentRgb >> 16) & 0xFF;
+        int ag = (accentRgb >> 8) & 0xFF;
+        int ab = accentRgb & 0xFF;
 
         java.awt.Font awtFont = ravex$loadAwtFont(fontSize);
         BufferedImage measureImg = new BufferedImage(1, 1, BufferedImage.TYPE_INT_ARGB);
         Graphics2D mg = measureImg.createGraphics();
+        mg.setRenderingHint(RenderingHints.KEY_TEXT_ANTIALIASING, RenderingHints.VALUE_TEXT_ANTIALIAS_ON);
+        mg.setRenderingHint(RenderingHints.KEY_FRACTIONALMETRICS, RenderingHints.VALUE_FRACTIONALMETRICS_ON);
         mg.setFont(awtFont);
         FontRenderContext frc = mg.getFontRenderContext();
         GlyphVector gv = awtFont.createGlyphVector(frc, text);
-        Rectangle2D bounds = gv.getVisualBounds();
+        Rectangle2D textBounds = gv.getVisualBounds();
         mg.dispose();
 
-        int textW = (int) Math.ceil(bounds.getWidth()) + 4;
-        int textH = (int) Math.ceil(bounds.getHeight()) + 4;
-        int imgW = textW + pad * 2;
-        int imgH = textH + pad * 2;
+        int textW = (int) Math.ceil(textBounds.getWidth());
+        int pillW = padX + dotD + dotGap + textW + padX;
+        int imgW = pillW + glowPad * 2;
+        int imgH = pillH + glowPad * 2;
+        float arc = pillH;
 
         BufferedImage img = new BufferedImage(imgW, imgH, BufferedImage.TYPE_INT_ARGB);
         Graphics2D g = img.createGraphics();
         g.setRenderingHint(RenderingHints.KEY_ANTIALIASING, RenderingHints.VALUE_ANTIALIAS_ON);
         g.setRenderingHint(RenderingHints.KEY_TEXT_ANTIALIASING, RenderingHints.VALUE_TEXT_ANTIALIAS_ON);
+        g.setRenderingHint(RenderingHints.KEY_FRACTIONALMETRICS, RenderingHints.VALUE_FRACTIONALMETRICS_ON);
         g.setRenderingHint(RenderingHints.KEY_STROKE_CONTROL, RenderingHints.VALUE_STROKE_PURE);
+        g.setRenderingHint(RenderingHints.KEY_RENDERING, RenderingHints.VALUE_RENDER_QUALITY);
         g.setFont(awtFont);
 
-        float baseX = pad - (float) bounds.getX();
-        float baseY = pad - (float) bounds.getY();
+        java.awt.geom.RoundRectangle2D.Float pillShape =
+                new java.awt.geom.RoundRectangle2D.Float(glowPad, glowPad, pillW, pillH, arc, arc);
 
-        GlyphVector shapeGv = awtFont.createGlyphVector(g.getFontRenderContext(), text);
-        java.awt.geom.Path2D facePath = new java.awt.geom.Path2D.Float(shapeGv.getOutline(baseX, baseY));
-        Rectangle2D faceBounds = facePath.getBounds2D();
-
-        g.setColor(new Color(0, 0, 0, 90));
-        for (int i = shadow; i >= 1; i--) {
-            java.awt.geom.AffineTransform at = java.awt.geom.AffineTransform.getTranslateInstance(i * 0.9, i * 0.9);
-            g.fill(at.createTransformedShape(facePath));
+        // 1. Soft outer neon bloom around the pill
+        for (int i = 5; i >= 1; i--) {
+            float exp = i * 2.2f;
+            int alpha = Math.round((6 - i) * 7.5f);
+            g.setColor(new Color(ar, ag, ab, alpha));
+            g.fill(new java.awt.geom.RoundRectangle2D.Float(
+                    glowPad - exp, glowPad - exp, pillW + exp * 2f, pillH + exp * 2f,
+                    arc + exp * 2f, arc + exp * 2f));
         }
 
-        for (int d = depth; d >= 1; d--) {
-            float t = 1.0f - (d - 1) / (float) depth;
-            int r = (int) (0x0C + t * 0x4A);
-            int gr = (int) (0x12 + t * 0x5C);
-            int b = (int) (0x22 + t * 0x82);
-            g.setColor(new Color(r, gr, b));
-            java.awt.geom.AffineTransform at = java.awt.geom.AffineTransform.getTranslateInstance(d, d);
-            g.fill(at.createTransformedShape(facePath));
-        }
-
-        g.setStroke(new BasicStroke(outline, BasicStroke.CAP_ROUND, BasicStroke.JOIN_ROUND));
-        g.setColor(new Color(4, 6, 12));
-        g.draw(facePath);
-
-        java.awt.geom.AffineTransform bevelLight = java.awt.geom.AffineTransform.getTranslateInstance(-2.5, -2.5);
-        g.setColor(new Color(255, 255, 255, 240));
-        g.fill(bevelLight.createTransformedShape(facePath));
-
-        java.awt.geom.AffineTransform bevelDark = java.awt.geom.AffineTransform.getTranslateInstance(2.5, 2.5);
-        g.setColor(new Color(18, 28, 52));
-        g.fill(bevelDark.createTransformedShape(facePath));
-
-        GradientPaint faceGrad = new GradientPaint(
-                baseX, baseY - fontSize * 0.35f, new Color(0xF2, 0xF6, 0xFC),
-                baseX, baseY + fontSize * 0.55f, new Color(0xA0, 0xAE, 0xC8)
+        // 2. Semi-transparent frosted glass tint so live GPU Acrylic Blur shines through the pill
+        GradientPaint bgGrad = new GradientPaint(
+                glowPad, glowPad, new Color(
+                        Math.min(255, 16 + ar / 10),
+                        Math.min(255, 24 + ag / 10),
+                        Math.min(255, 42 + ab / 8), 118),
+                glowPad + pillW, glowPad + pillH, new Color(
+                        Math.min(255, 10 + ar / 16),
+                        Math.min(255, 15 + ag / 14),
+                        Math.min(255, 28 + ab / 12), 142)
         );
-        g.setPaint(faceGrad);
-        g.fill(facePath);
+        g.setPaint(bgGrad);
+        g.fill(pillShape);
 
-        g.setStroke(new BasicStroke(1.2f, BasicStroke.CAP_ROUND, BasicStroke.JOIN_ROUND));
-        g.setColor(new Color(255, 255, 255, 70));
-        java.awt.geom.AffineTransform topHi = java.awt.geom.AffineTransform.getTranslateInstance(-1, -1);
-        g.draw(topHi.createTransformedShape(facePath));
+        // 3. Delicate top specular glass reflection clipped inside pill
+        java.awt.Shape oldClip = g.getClip();
+        g.setClip(pillShape);
+        GradientPaint sheenGrad = new GradientPaint(
+                glowPad, glowPad, new Color(255, 255, 255, 36),
+                glowPad, glowPad + pillH * 0.55f, new Color(255, 255, 255, 0)
+        );
+        g.setPaint(sheenGrad);
+        g.fillRect(glowPad, glowPad, pillW, (int) Math.ceil(pillH * 0.58f));
+
+        // Subtle left radial accent glow behind the status dot
+        float dotCx = glowPad + padX + dotD * 0.5f;
+        float dotCy = glowPad + pillH * 0.5f;
+        java.awt.RadialGradientPaint dotAura = new java.awt.RadialGradientPaint(
+                dotCx, dotCy, dotD * 2.4f,
+                new float[]{0.0f, 1.0f},
+                new Color[]{new Color(ar, ag, ab, 95), new Color(ar, ag, ab, 0)}
+        );
+        g.setPaint(dotAura);
+        g.fill(new java.awt.geom.Ellipse2D.Float(dotCx - dotD * 2.4f, dotCy - dotD * 2.4f, dotD * 4.8f, dotD * 4.8f));
+        g.setClip(oldClip);
+
+        // 4. Crisp luminous pill border
+        int brTop = Math.min(255, ar + (255 - ar) * 45 / 100);
+        int bgTop = Math.min(255, ag + (255 - ag) * 45 / 100);
+        int bbTop = Math.min(255, ab + (255 - ab) * 45 / 100);
+        GradientPaint borderGrad = new GradientPaint(
+                glowPad, glowPad, new Color(brTop, bgTop, bbTop, 210),
+                glowPad, glowPad + pillH, new Color(ar, ag, ab, 115)
+        );
+        g.setPaint(borderGrad);
+        g.setStroke(new BasicStroke(2.6f, BasicStroke.CAP_ROUND, BasicStroke.JOIN_ROUND));
+        g.draw(new java.awt.geom.RoundRectangle2D.Float(
+                glowPad + 1.3f, glowPad + 1.3f, pillW - 2.6f, pillH - 2.6f, arc - 2.6f, arc - 2.6f));
+
+        // 5. Glowing accent status dot
+        g.setColor(new Color(brTop, bgTop, bbTop, 255));
+        g.fill(new java.awt.geom.Ellipse2D.Float(dotCx - dotD * 0.42f, dotCy - dotD * 0.42f, dotD * 0.84f, dotD * 0.84f));
+        g.setColor(new Color(255, 255, 255, 220));
+        g.fill(new java.awt.geom.Ellipse2D.Float(dotCx - dotD * 0.18f, dotCy - dotD * 0.22f, dotD * 0.34f, dotD * 0.34f));
+
+        // 6. Crisp metallic white-to-ice-accent version text with soft micro-glow
+        float textLeft = glowPad + padX + dotD + dotGap - (float) textBounds.getX();
+        float textBaseY = glowPad + (pillH - (float) textBounds.getHeight()) * 0.5f - (float) textBounds.getY();
+        GlyphVector drawGv = awtFont.createGlyphVector(g.getFontRenderContext(), text);
+        java.awt.Shape textOutline = drawGv.getOutline(textLeft, textBaseY);
+
+        g.setColor(new Color(0, 0, 0, 125));
+        g.fill(java.awt.geom.AffineTransform.getTranslateInstance(0, 1.8).createTransformedShape(textOutline));
+
+        g.setStroke(new BasicStroke(3.2f, BasicStroke.CAP_ROUND, BasicStroke.JOIN_ROUND));
+        g.setColor(new Color(ar, ag, ab, 55));
+        g.draw(textOutline);
+
+        int trBot = Math.min(255, 196 + ar / 5);
+        int tgBot = Math.min(255, 214 + ag / 6);
+        int tbBot = Math.min(255, 232 + ab / 10);
+        GradientPaint textGrad = new GradientPaint(
+                textLeft, glowPad + pillH * 0.18f, new Color(255, 255, 255, 255),
+                textLeft, glowPad + pillH * 0.85f, new Color(trBot, tgBot, tbBot, 255)
+        );
+        g.setPaint(textGrad);
+        g.fill(textOutline);
 
         g.dispose();
 
@@ -281,20 +358,29 @@ public abstract class MixinTitleScreen extends Screen {
         MinecraftWrapper.getWrapper().getTextureManager().register(VERSION_3D_ID, tex);
 
         version3DText = text;
+        version3DAccent = accentRgb;
         version3DTexW = imgW;
         version3DTexH = imgH;
-        version3DContentX = (float) faceBounds.getX();
-        version3DContentY = (float) faceBounds.getY();
-        version3DContentW = (float) faceBounds.getWidth();
-        version3DContentH = (float) faceBounds.getHeight();
+        version3DContentX = glowPad;
+        version3DContentY = glowPad;
+        version3DContentW = pillW;
+        version3DContentH = pillH;
         version3DLoaded = true;
     }
 
     private void ravex$draw3DText(GuiGraphics graphics, String text, int contentLeft, int contentCenterY, int targetContentH) {
-        ravex$ensureVersion3D(text);
+        Settings settings = Modules.get(Settings.class);
+        int accent = settings != null ? (settings.menuColor & 0x00FFFFFF) : 0x38B6FF;
+        ravex$ensureVersion3D(text, accent);
         if (!version3DLoaded || version3DContentH <= 0f) return;
 
         float scale = targetContentH / version3DContentH;
+        int pillW = Math.round(version3DContentW * scale);
+        int pillH = Math.round(version3DContentH * scale);
+        int pillX = contentLeft;
+        int pillY = Math.round(contentCenterY - pillH * 0.5f);
+        ravex.utility.render.KawaseBlur.drawAcrylic(graphics, pillX, pillY, pillW, pillH, pillH / 2, 1.0f);
+
         int drawW = Math.round(version3DTexW * scale);
         int drawH = Math.round(version3DTexH * scale);
         int drawX = Math.round(contentLeft - version3DContentX * scale);
@@ -360,10 +446,10 @@ public abstract class MixinTitleScreen extends Screen {
         int xW = FontRenderUtility.getStringWidth("X");
         FontRenderUtility.drawString(graphics, " Client", textX + raveW + xW, 8, 0xFFFFFFFF, true);
         int buildY = 24;
-        FontRenderUtility.drawString(graphics, "Build:", textX, buildY, 0xFF888888, true);
+        FontRenderUtility.drawString(graphics, "Build:", textX, buildY, 0xFF9AA4B8, true);
         int buildLabelW = FontRenderUtility.getStringWidth("Build:");
         int buildCenterY = buildY + FontRenderUtility.getFontHeight() / 2;
-        ravex$draw3DText(graphics, ravex.RaveX.version, textX + buildLabelW + 3, buildCenterY, 12);
+        ravex$draw3DText(graphics, ravex.RaveX.version, textX + buildLabelW + 5, buildCenterY, 13);
 
         // update date in the corner
         ravex.manager.ChangelogManager.Entry latestHistory = ravex.manager.ChangelogManager.INSTANCE.getLatest();

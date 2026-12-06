@@ -14,8 +14,16 @@ public class MainMenu {
     public String mode = "Default";
     @Parameter(name = "MenuBackground")
     public boolean menuBackground = true;
-    @Parameter(name = "BgMode", modes = {"GIF", "Procedural"}, visible = "mode=Default")
-    public String bgMode = "GIF";
+    @Parameter(name = "BgMode", modes = {"Winter", "Procedural"}, visible = "mode=Default")
+    public String bgMode = "Winter";
+    @Parameter(name = "CustomButtons")
+    public boolean customButtons = true;
+
+    public static boolean useCustomButtons() {
+        if (!ravex.modules.Modules.enabled(MainMenu.class)) return false;
+        MainMenu menu = ravex.modules.Modules.get(MainMenu.class);
+        return menu != null && menu.customButtons;
+    }
 
     private String prevMode = "Default";
 

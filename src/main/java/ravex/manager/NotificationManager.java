@@ -22,8 +22,8 @@ public class NotificationManager {
     private static final int LINE_HEIGHT = 10;
     private static final int GAP = 4;
     private static final int ACCENT_HEIGHT = 1;
-    private static final int PANEL_RADIUS = 4;
-    private static final int TOAST_RADIUS = 4;
+    private static final int PANEL_RADIUS = 6;
+    private static final int TOAST_RADIUS = 7;
 
     private static final int TOAST_MARGIN = 4;
     private static final int TOAST_ICON_SIZE = 24;
@@ -225,7 +225,10 @@ public class NotificationManager {
         if (mc == null || mc.getFont() == null) return;
 
         renderCenterNotifications(graphics, mc);
-        renderToasts(graphics);
+        // When a Screen is open, MixinScreen renders toasts on top of the Screen
+        if (mc.getScreen() == null) {
+            renderToasts(graphics);
+        }
     }
 
     private static void renderCenterNotifications(GuiGraphics graphics, MinecraftWrapper mc) {
@@ -253,7 +256,7 @@ public class NotificationManager {
 
             int accentColor = ColorUtility.setAlpha(n.color, (int)(0xFF * alpha));
 
-            Render2DUtility.drawRound(graphics, panelX, currentY, panelW, panelH, PANEL_RADIUS, bgColor);
+            Render2DUtility.drawAcrylic(graphics, panelX, currentY, panelW, panelH, PANEL_RADIUS, alpha);
             Render2DUtility.drawRound(graphics, panelX + PANEL_RADIUS, currentY, panelW - PANEL_RADIUS * 2, ACCENT_HEIGHT, ACCENT_HEIGHT, accentColor);
 
             int textColor = ColorUtility.setAlpha(n.color, (int)(0xFF * alpha));
@@ -314,11 +317,7 @@ public class NotificationManager {
             int panelX = (int) (screenW - TOAST_MARGIN + slideOffset - panelW);
             int panelY = currentY;
 
-            int bgAlpha = (int)(t.opacity * 255f * alpha);
-            int bgColor = ColorUtility.withAlpha(0x000000, bgAlpha);
-            if (bgColor == 0) continue;
-
-            Render2DUtility.drawRound(graphics, panelX, panelY, panelW, panelH, TOAST_RADIUS, bgColor);
+            Render2DUtility.drawAcrylic(graphics, panelX, panelY, panelW, panelH, TOAST_RADIUS, alpha, (float) t.opacity);
 
             int textColor = ColorUtility.setAlpha(t.color, (int)(0xFF * alpha));
 

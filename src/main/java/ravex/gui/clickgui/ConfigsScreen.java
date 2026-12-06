@@ -25,7 +25,7 @@ public class ConfigsScreen extends Screen {
 
 
     private boolean creatingNew = false;
-    private String newName = "";
+    private final ravex.utility.render.TextInputState nameInput = new ravex.utility.render.TextInputState(32, cp -> cp >= 32 && cp != 127);
     private boolean nameFocused = false;
 
 
@@ -186,10 +186,23 @@ public class ConfigsScreen extends Screen {
 
         if (creatingNew) {
             renderNewDialog(graphics, mouseX, mouseY, activeColor);
+            if (nameInput.isDragging() || nameInput.containsLastBox(mouseX, mouseY)) {
+                ravex.utility.misc.CursorUtility.setIbeam();
+            } else {
+                ravex.utility.misc.CursorUtility.reset();
+            }
+        } else {
+            ravex.utility.misc.CursorUtility.reset();
         }
 
         super.render(graphics, mouseX, mouseY, partialTicks);
         graphics.pose().popMatrix();
+    }
+
+    @Override
+    public void removed() {
+        ravex.utility.misc.CursorUtility.reset();
+        super.removed();
     }
 
     private void renderToolbar(GuiGraphics graphics, int mouseX, int mouseY, int activeColor, int toolbarY) {
@@ -239,14 +252,8 @@ public class ConfigsScreen extends Screen {
         int inputW = dlgW - 24;
         int inputH = 18;
         SubScreenStyle.input(graphics, inputX, inputY, inputW, inputH, activeColor);
-
-        String display = newName.isEmpty() ? ravex.utility.misc.LanguageUtility.t("cfg_name_hint") : newName + "│";
-        int textCol = newName.isEmpty() ? 0xFF404060 : 0xFFD0D0F0;
-        FontRenderUtility.drawString(graphics, display, inputX + 5, inputY + 4, textCol, false);
-        if (nameFocused && (System.currentTimeMillis() / 500) % 2 == 0) {
-            int shownW = FontRenderUtility.getStringWidth(display);
-            graphics.fill(inputX + 5 + shownW + 1, inputY + 4, inputX + 5 + shownW + 2, inputY + 14, 0xFFE8E8F2);
-        }
+        nameInput.render(graphics, inputX + 5, inputY + 4, inputW - 10, inputY, inputH,
+            0xFFD0D0F0, activeColor, nameFocused, ravex.utility.misc.LanguageUtility.t("cfg_name_hint"), 0xFF404060, false);
 
 
         int btnY = dlgY + 64;
@@ -302,7 +309,8 @@ public class ConfigsScreen extends Screen {
         int x1 = startX + btnW + gap;
         if (mx >= x1 && mx <= x1 + btnW && my >= btnY && my <= btnY + btnH) {
             creatingNew = true;
-            newName = "";
+            nameInput.clear();
+            nameFocused = true;
             return true;
         }
 
@@ -382,15 +390,18 @@ public class ConfigsScreen extends Screen {
         int inputH = 18;
         if (mx >= inputX && mx <= inputX + inputW && my >= inputY && my <= inputY + inputH) {
             nameFocused = true;
+            nameInput.handleMouseClicked(mx, 0);
             return true;
         }
 
         nameFocused = false;
+        nameInput.stopDragging();
         return true;
     }
 
     private void saveNewConfig() {
-        String name = newName.isEmpty() ? "preset_" + (configs.size() + 1) : newName;
+        String raw = nameInput.getText();
+        String name = raw.isEmpty() ? "preset_" + (configs.size() + 1) : raw;
         if (ConfigManager.INSTANCE.save(name)) {
             refreshList();
             status = "§aSaved: " + name;
@@ -402,6 +413,21 @@ public class ConfigsScreen extends Screen {
         }
         creatingNew = false;
         nameFocused = false;
+        nameInput.stopDragging();
+    }
+
+    @Override
+    public boolean mouseDragged(MouseButtonEvent event, double dragX, double dragY) {
+        if (creatingNew && nameFocused && nameInput.handleMouseDragged(event.x(), event.button())) {
+            return true;
+        }
+        return super.mouseDragged(event, dragX, dragY);
+    }
+
+    @Override
+    public boolean mouseReleased(MouseButtonEvent event) {
+        nameInput.stopDragging();
+        return super.mouseReleased(event);
     }
 
     @Override
@@ -414,12 +440,10 @@ public class ConfigsScreen extends Screen {
     public boolean keyPressed(KeyEvent event) {
         int key = event.key();
         if (creatingNew) {
-            if (key == GLFW.GLFW_KEY_ESCAPE) { creatingNew = false; nameFocused = false; return true; }
-            if (key == GLFW.GLFW_KEY_ENTER) { saveNewConfig(); return true; }
-            if (key == GLFW.GLFW_KEY_BACKSPACE && !newName.isEmpty()) {
-                newName = newName.substring(0, newName.length() - 1);
-                return true;
-            }
+            if (key == GLFW.GLFW_KEY_ESCAPE) { creatingNew = false; nameFocused = false; nameInput.stopDragging(); return true; }
+            if (key == GLFW.GLFW_KEY_ENTER || key == GLFW.GLFW_KEY_KP_ENTER) { saveNewConfig(); return true; }
+            if (!nameFocused) nameFocused = true;
+            nameInput.handleKeyPressed(key);
             return true;
         }
         if (key == GLFW.GLFW_KEY_ESCAPE) {
@@ -433,8 +457,7 @@ public class ConfigsScreen extends Screen {
     public boolean charTyped(CharacterEvent event) {
         if (creatingNew) {
             if (!nameFocused) nameFocused = true;
-            char c = event.codepointAsString().isEmpty() ? 0 : event.codepointAsString().charAt(0);
-            if (c >= 32 && c <= 126 && newName.length() < 32) newName += c;
+            nameInput.handleCharTyped(event.codepointAsString());
             return true;
         }
         return super.charTyped(event);

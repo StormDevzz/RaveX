@@ -42,26 +42,47 @@ public abstract class MixinMinecraftClient {
         return false;
     }
 
+    @ModifyExpressionValue(method = "startAttack", at = @At(value = "INVOKE",
+        target = "Lnet/minecraft/client/player/LocalPlayer;isHandsBusy()Z"))
+    private boolean ravexMultiTaskAttackHandsBusy(boolean original) {
+        if (!Modules.enabled(ravex.modules.player.MultiTask.class)) return original;
+        LocalPlayer p = MinecraftWrapper.getWrapper().getPlayer();
+        if (p != null && p.isUsingItem() && !p.isPassenger()) {
+            return false;
+        }
+        return original;
+    }
+
     @ModifyExpressionValue(method = "handleKeybinds", at = @At(value = "INVOKE",
         target = "Lnet/minecraft/client/player/LocalPlayer;isUsingItem()Z", ordinal = 0))
     private boolean ravexMultiTaskAttackWhileUsing(boolean original) {
         if (!Modules.enabled(ravex.modules.player.MultiTask.class)) return original;
+        if (!original) return false;
+        var mc = MinecraftWrapper.getWrapper();
+        LocalPlayer p = mc.getPlayer();
+        if (p != null) {
+            // keep releasing when RMB is let go, and drain extra right-clicks while already eating
+            if (!mc.getOptions().keyUse.isDown() && mc.getGameMode() != null) {
+                mc.getGameMode().getRaw().releaseUsingItem(p);
+            }
+            while (mc.getOptions().keyUse.consumeClick()) {
+            }
+        }
         return false;
     }
 
-    @Inject(method = "handleKeybinds", at = @At(value = "INVOKE",
-        target = "Lnet/minecraft/client/player/LocalPlayer;isUsingItem()Z",
-        ordinal = 0, shift = At.Shift.BEFORE))
-    private void ravexMultiTaskReleaseUsing(CallbackInfo ci) {
-        if (!Modules.enabled(ravex.modules.player.MultiTask.class)) return;
+    @Inject(method = "continueAttack", at = @At("TAIL"))
+    private void ravexMultiTaskContinueAttackEntity(boolean leftClick, CallbackInfo ci) {
+        if (!leftClick || !Modules.enabled(ravex.modules.player.MultiTask.class)) return;
         var mc = MinecraftWrapper.getWrapper();
         LocalPlayer p = mc.getPlayer();
         if (p == null || !p.isUsingItem()) return;
-        // stop using when the key is up, swallow the clicks
-        if (!mc.getOptions().keyUse.isDown() && mc.getGameMode() != null) {
-            mc.getGameMode().getRaw().releaseUsingItem(p);
-        }
-        while (mc.getOptions().keyUse.consumeClick()) {
+        var hit = mc.getHitResult();
+        if (hit instanceof net.minecraft.world.phys.EntityHitResult ehr && ehr.getEntity() != null) {
+            if (p.getAttackStrengthScale(0.5f) >= 0.99f && mc.getGameMode() != null) {
+                mc.getGameMode().getRaw().attack(p, ehr.getEntity());
+                p.swing(net.minecraft.world.InteractionHand.MAIN_HAND);
+            }
         }
     }
 

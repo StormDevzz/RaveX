@@ -24,6 +24,14 @@ public class SoundUtility {
     private static final Identifier DONE_ID            = id("done");
     private static final Identifier ONBOARDING_DONE_ID = id("onboarding_done");
     private static final Identifier NO_SETTINGS_ID     = id("no_settings");
+    private static final Identifier KILL_FIRSTBLOOD_ID = id("kill_firstblood");
+    private static final Identifier KILL_DOUBLEKILL_ID = id("kill_doublekill");
+    private static final Identifier KILL_TRIPLEKILL_ID = id("kill_triplekill");
+    private static final Identifier KILL_ULTRAKILL_ID  = id("kill_ultrakill");
+    private static final Identifier KILL_MONSTERKILL_ID= id("kill_monsterkill");
+    private static final Identifier KILL_RAMPAGE_ID    = id("kill_rampage");
+    private static final Identifier KILL_GODLIKE_ID    = id("kill_godlike");
+    private static final Identifier KILL_HEADSHOT_ID   = id("kill_headshot");
 
     public static SoundEvent ENABLE;
     public static SoundEvent DISABLE;
@@ -39,6 +47,14 @@ public class SoundUtility {
     public static SoundEvent DONE;
     public static SoundEvent ONBOARDING_DONE;
     public static SoundEvent NO_SETTINGS;
+    public static SoundEvent KILL_FIRSTBLOOD;
+    public static SoundEvent KILL_DOUBLEKILL;
+    public static SoundEvent KILL_TRIPLEKILL;
+    public static SoundEvent KILL_ULTRAKILL;
+    public static SoundEvent KILL_MONSTERKILL;
+    public static SoundEvent KILL_RAMPAGE;
+    public static SoundEvent KILL_GODLIKE;
+    public static SoundEvent KILL_HEADSHOT;
 
     private static Identifier id(String name) {
         return Identifier.fromNamespaceAndPath("ravex", name);
@@ -62,6 +78,33 @@ public class SoundUtility {
         DONE          = Registry.register(BuiltInRegistries.SOUND_EVENT, DONE_ID,          SoundEvent.createVariableRangeEvent(DONE_ID));
         ONBOARDING_DONE = Registry.register(BuiltInRegistries.SOUND_EVENT, ONBOARDING_DONE_ID, SoundEvent.createVariableRangeEvent(ONBOARDING_DONE_ID));
         NO_SETTINGS   = Registry.register(BuiltInRegistries.SOUND_EVENT, NO_SETTINGS_ID,     SoundEvent.createVariableRangeEvent(NO_SETTINGS_ID));
+        KILL_FIRSTBLOOD = Registry.register(BuiltInRegistries.SOUND_EVENT, KILL_FIRSTBLOOD_ID, SoundEvent.createVariableRangeEvent(KILL_FIRSTBLOOD_ID));
+        KILL_DOUBLEKILL = Registry.register(BuiltInRegistries.SOUND_EVENT, KILL_DOUBLEKILL_ID, SoundEvent.createVariableRangeEvent(KILL_DOUBLEKILL_ID));
+        KILL_TRIPLEKILL = Registry.register(BuiltInRegistries.SOUND_EVENT, KILL_TRIPLEKILL_ID, SoundEvent.createVariableRangeEvent(KILL_TRIPLEKILL_ID));
+        KILL_ULTRAKILL  = Registry.register(BuiltInRegistries.SOUND_EVENT, KILL_ULTRAKILL_ID,  SoundEvent.createVariableRangeEvent(KILL_ULTRAKILL_ID));
+        KILL_MONSTERKILL= Registry.register(BuiltInRegistries.SOUND_EVENT, KILL_MONSTERKILL_ID,SoundEvent.createVariableRangeEvent(KILL_MONSTERKILL_ID));
+        KILL_RAMPAGE    = Registry.register(BuiltInRegistries.SOUND_EVENT, KILL_RAMPAGE_ID,    SoundEvent.createVariableRangeEvent(KILL_RAMPAGE_ID));
+        KILL_GODLIKE    = Registry.register(BuiltInRegistries.SOUND_EVENT, KILL_GODLIKE_ID,    SoundEvent.createVariableRangeEvent(KILL_GODLIKE_ID));
+        KILL_HEADSHOT   = Registry.register(BuiltInRegistries.SOUND_EVENT, KILL_HEADSHOT_ID,   SoundEvent.createVariableRangeEvent(KILL_HEADSHOT_ID));
+    }
+
+    public static void playKillSound(SoundEvent soundEvent, float volume) {
+        if (soundEvent == null || volume <= 0.0f) return;
+        MinecraftWrapper mc = MinecraftWrapper.getWrapper();
+        if (mc == null || mc.getRaw() == null) return;
+        float clampedVol = Math.max(0.05f, Math.min(2.0f, volume));
+        Runnable task = () -> {
+            try {
+                if (mc.getRaw().getSoundManager() != null) {
+                    mc.getRaw().getSoundManager().play(SimpleSoundInstance.forUI(soundEvent, 1.0f, clampedVol));
+                }
+            } catch (Throwable ignored) {}
+        };
+        if (mc.isOnSameThread()) {
+            task.run();
+        } else {
+            mc.execute(task);
+        }
     }
 
 

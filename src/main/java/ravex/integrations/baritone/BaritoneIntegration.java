@@ -21,6 +21,13 @@ public class BaritoneIntegration {
 
     public boolean init() {
         if (available) return true;
+        // Baritone resolves Minecraft.getInstance() while starting up, so never
+        // touch it before the game instance exists (early config load / mod init)
+        try {
+            if (ravex.mcwrapper.MinecraftWrapper.getInstance() == null) return false;
+        } catch (Throwable t) {
+            return false;
+        }
         try {
             Class<?> apiClass = Class.forName("baritone.api.BaritoneAPI");
             Method getProvider = apiClass.getMethod("getProvider");

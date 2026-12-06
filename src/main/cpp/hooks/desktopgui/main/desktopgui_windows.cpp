@@ -1,6 +1,7 @@
 #include <windows.h>
 #include <windowsx.h>
 #include <commctrl.h>
+#include <dwmapi.h>
 #include <jni.h>
 #include <string>
 #include <vector>
@@ -13,6 +14,7 @@
 #include <cmath>
 
 #include "../../../common/include/jni_raii.hpp"
+#include "../../../common/include/win_acrylic.hpp"
 #include "desktopgui.hpp"
 
 using ravex::jni::JniStringUtfChars;
@@ -23,30 +25,52 @@ using ravex::jni::checkAndClearException;
 #pragma comment(lib, "gdi32.lib")
 #pragma comment(lib, "user32.lib")
 #pragma comment(lib, "msimg32.lib")
+#pragma comment(lib, "dwmapi.lib")
+
+// windows 11 paints a light 1px frame around thick framed popups,
+// match it to the dark background instead of leaving a white outline
+#ifndef DWMWA_USE_IMMERSIVE_DARK_MODE
+#define DWMWA_USE_IMMERSIVE_DARK_MODE 20
+#endif
+#ifndef DWMWA_BORDER_COLOR
+#define DWMWA_BORDER_COLOR 34
+#endif
+#ifndef DWMWA_CAPTION_COLOR
+#define DWMWA_CAPTION_COLOR 35
+#endif
+
+static void apply_dark_window_frame(HWND hwnd, COLORREF background) {
+    BOOL dark = TRUE;
+    DwmSetWindowAttribute(hwnd, DWMWA_USE_IMMERSIVE_DARK_MODE, &dark, sizeof(dark));
+    COLORREF border = background;
+    DwmSetWindowAttribute(hwnd, DWMWA_BORDER_COLOR, &border, sizeof(border));
+    COLORREF caption = background;
+    DwmSetWindowAttribute(hwnd, DWMWA_CAPTION_COLOR, &caption, sizeof(caption));
+}
 
 
 
-static const COLORREF CLR_BG        = RGB(0xf0,0xf0,0xf0);
-static const COLORREF CLR_ROW       = RGB(0xff,0xff,0xff);
-static const COLORREF CLR_ROW_HOVER = RGB(0xea,0xf6,0xfd);
-static const COLORREF CLR_TEXT      = RGB(0x1f,0x1f,0x1f);
-static const COLORREF CLR_ON        = RGB(0x3c,0x7f,0xb1);
-static const COLORREF CLR_OFF       = RGB(0xd9,0xd9,0xd9);
-static const COLORREF CLR_GEAR      = RGB(0x60,0x60,0x60);
-static const COLORREF CLR_GEAR_HVR  = RGB(0x2c,0x62,0x8b);
-static const COLORREF CLR_BORDER    = RGB(0xc8,0xcc,0xd0);
-static const COLORREF CLR_TITLE     = RGB(0x1f,0x2b,0x36);
+static const COLORREF CLR_BG        = RGB(0x0b,0x12,0x20);
+static const COLORREF CLR_ROW       = RGB(0x11,0x1c,0x2e);
+static const COLORREF CLR_ROW_HOVER = RGB(0x17,0x24,0x3a);
+static const COLORREF CLR_TEXT      = RGB(0xea,0xf2,0xff);
+static const COLORREF CLR_ON        = RGB(0x2f,0x6b,0xff);
+static const COLORREF CLR_OFF       = RGB(0x24,0x32,0x47);
+static const COLORREF CLR_GEAR      = RGB(0x8f,0xa3,0xbf);
+static const COLORREF CLR_GEAR_HVR  = RGB(0x5b,0x8c,0xff);
+static const COLORREF CLR_BORDER    = RGB(0x1e,0x2c,0x42);
+static const COLORREF CLR_TITLE     = RGB(0xea,0xf2,0xff);
 static const COLORREF CLR_BTN_TXT   = RGB(0xff,0xff,0xff);
-static const COLORREF CLR_OFF_TXT   = RGB(0x40,0x40,0x40);
-static const COLORREF CLR_TITLE_T   = RGB(0xf8,0xfc,0xff);
-static const COLORREF CLR_TITLE_B   = RGB(0xd0,0xe2,0xf3);
-static const COLORREF CLR_TITLE_BRD = RGB(0x9d,0xad,0xbc);
-static const COLORREF CLR_HOV_T     = RGB(0xea,0xf6,0xfd);
-static const COLORREF CLR_HOV_B     = RGB(0xc9,0xe6,0xf7);
-static const COLORREF CLR_HOV_BRD   = RGB(0x3c,0x7f,0xb1);
+static const COLORREF CLR_OFF_TXT   = RGB(0x8f,0xa3,0xbf);
+static const COLORREF CLR_TITLE_T   = RGB(0x17,0x24,0x3a);
+static const COLORREF CLR_TITLE_B   = RGB(0x11,0x1c,0x2e);
+static const COLORREF CLR_TITLE_BRD = RGB(0x1e,0x2c,0x42);
+static const COLORREF CLR_HOV_T     = RGB(0x1d,0x2d,0x46);
+static const COLORREF CLR_HOV_B     = RGB(0x15,0x22,0x36);
+static const COLORREF CLR_HOV_BRD   = RGB(0x2f,0x6b,0xff);
 static const COLORREF CLR_CLOSE_T   = RGB(0xdc,0x62,0x5a);
 static const COLORREF CLR_CLOSE_B   = RGB(0xb1,0x2b,0x24);
-static const COLORREF CLR_DLG_BG    = RGB(0xf0,0xf0,0xf0);
+static const COLORREF CLR_DLG_BG    = RGB(0x0b,0x12,0x20);
 
 static const int ROW_H   = 36;
 static const int TITLE_H = 32;
@@ -668,6 +692,7 @@ static void open_param_dialog(const std::string& mod_name) {
 
     // failed dialog must not leave the dashboard disabled
     if (!hDlg) return;
+    apply_dark_window_frame(hDlg, CLR_DLG_BG);
     EnableWindow(g_main_wnd, FALSE);
 
     RECT pr, dr;
@@ -686,28 +711,33 @@ static void paint_main(HWND hWnd) {
     PAINTSTRUCT ps;
     HDC dc = BeginPaint(hWnd, &ps);
 
-    HDC memDC = CreateCompatibleDC(dc);
-    HBITMAP bmp = CreateCompatibleBitmap(dc, g_cx, g_cy);
-    HGDIOBJ old_bmp = SelectObject(memDC, bmp);
+    ravex::win_acrylic::Surface surf(dc, g_cx, g_cy);
+    if (!surf.valid()) {
+        EndPaint(hWnd, &ps);
+        return;
+    }
+    HDC memDC = surf.dc;
 
+    // Background remains alpha=0 so Windows Acrylic Blur shines cleanly through.
 
-    fill_rect(memDC, 0, 0, g_cx, g_cy, CLR_BG);
-
-
-    RECT title = {0, 0, g_cx, TITLE_H};
-    gradient_fill_border(memDC, title, CLR_TITLE_T, CLR_TITLE_B, CLR_TITLE_BRD);
+    // Translucent dark-glass title bar (light tint so Windows Acrylic Blur clearly shows through)
+    surf.blend_rect(0, 0, g_cx, TITLE_H, CLR_TITLE_B, 0x36);
+    surf.blend_rect(0, TITLE_H - 1, g_cx, 1, CLR_TITLE_BRD, 0x80);
 
     if (g_title_icon) {
         DrawIconEx(memDC, 8, (TITLE_H - 16) / 2, g_title_icon, 16, 16, 0, nullptr, DI_NORMAL);
     }
-    draw_text(memDC, 30, 0, g_cx - 170, TITLE_H, "RaveX Desktop Dashboard", CLR_TITLE, g_font_bold, DT_LEFT);
+    surf.draw_text(30, 0, g_cx - 170, TITLE_H, L"RaveX Desktop Dashboard", CLR_TITLE, g_font_bold, DT_LEFT);
 
     bool maximized = IsZoomed(hWnd) != 0;
     int capRight = g_cx - 2;
+    int capY = (TITLE_H - 20) / 2;
     draw_caption_button(memDC, capRight - CAP_CLOSE_W, CAP_CLOSE, g_hover_cap == CAP_CLOSE, maximized);
+    surf.mark_opaque_rect(capRight - CAP_CLOSE_W, capY, CAP_CLOSE_W, 20);
     draw_caption_button(memDC, capRight - CAP_CLOSE_W - CAP_BTN_W, CAP_MAX, g_hover_cap == CAP_MAX, maximized);
+    surf.mark_opaque_rect(capRight - CAP_CLOSE_W - CAP_BTN_W, capY, CAP_BTN_W, 20);
     draw_caption_button(memDC, capRight - CAP_CLOSE_W - 2 * CAP_BTN_W, CAP_MIN, g_hover_cap == CAP_MIN, maximized);
-
+    surf.mark_opaque_rect(capRight - CAP_CLOSE_W - 2 * CAP_BTN_W, capY, CAP_BTN_W, 20);
 
     int list_top = TITLE_H + 4;
     int list_h  = g_cy - list_top;
@@ -719,25 +749,14 @@ static void paint_main(HWND hWnd) {
         g_total_rows = (int)g_modules.size();
     }
 
-    int max_scroll = (std::max)(0, g_total_rows - vis_rows);
-
     for (int i = 0; i < vis_rows + 1 && start_row + i < g_total_rows; i++) {
         int row_idx = start_row + i;
         int ry = list_top + i * ROW_H;
 
         bool hovered = (row_idx == g_hover_row);
         COLORREF bg = hovered ? CLR_ROW_HOVER : CLR_ROW;
-        fill_rect(memDC, 4, ry, g_cx - 8, ROW_H - 2, bg);
-
-
-        HPEN rp = CreatePen(PS_SOLID, 1, CLR_BORDER);
-        HGDIOBJ old_rp = SelectObject(memDC, rp);
-        HBRUSH old_rb = (HBRUSH)SelectObject(memDC, GetStockObject(NULL_BRUSH));
-        Rectangle(memDC, 4, ry, g_cx - 4, ry + ROW_H - 2);
-        SelectObject(memDC, old_rp);
-        SelectObject(memDC, old_rb);
-        DeleteObject(rp);
-
+        surf.blend_rect(4, ry, g_cx - 8, ROW_H - 2, bg, hovered ? 0x50 : 0x24);
+        surf.draw_border(4, ry, g_cx - 8, ROW_H - 2, CLR_BORDER, 0x60);
 
         std::string mod_name;
         bool mod_enabled = false;
@@ -752,13 +771,11 @@ static void paint_main(HWND hWnd) {
         if (mod_name.empty()) continue;
 
         int name_w = g_cx - 8 - PAD - GEAR_W - 4 - TOG_W - PAD;
-        draw_text(memDC, 4 + PAD, ry, name_w, ROW_H - 2, mod_name, CLR_TEXT, g_font, DT_LEFT);
-
+        surf.draw_text(4 + PAD, ry, name_w, ROW_H - 2, to_wide(mod_name), CLR_TEXT, g_font, DT_LEFT);
 
         int gx = 4 + PAD + name_w + 4;
         bool gear_hit = hovered && g_hover_gear && row_idx == g_hover_row;
-        draw_text_w(memDC, gx, ry, GEAR_W, ROW_H - 2, L"\u2699", gear_hit ? CLR_GEAR_HVR : CLR_GEAR, g_font, DT_CENTER);
-
+        surf.draw_text(gx, ry, GEAR_W, ROW_H - 2, L"\u2699", gear_hit ? CLR_GEAR_HVR : CLR_GEAR, g_font, DT_CENTER);
 
         int tx = gx + GEAR_W + 4;
         bool tog_state = mod_enabled;
@@ -766,15 +783,26 @@ static void paint_main(HWND hWnd) {
         int tog_h = 24;
         int tog_x = tx;
         int tog_y = ry + (ROW_H - 2 - tog_h) / 2;
-        draw_rounded_rect(memDC, tog_x, tog_y, tog_w, tog_h, tog_state ? CLR_ON : CLR_OFF, tog_state ? CLR_ON : CLR_BORDER);
-        draw_text(memDC, tog_x, tog_y, tog_w, tog_h, tog_state ? "ON" : "OFF", tog_state ? CLR_BTN_TXT : CLR_OFF_TXT, g_font, DT_CENTER);
+        surf.draw_aa_round_key(tog_x, tog_y, tog_w, tog_h, 5.0f,
+            tog_state ? CLR_ON : CLR_OFF,
+            tog_state ? RGB(0x23, 0x56, 0xd8) : RGB(0x1c, 0x28, 0x3b),
+            tog_state ? RGB(0x4b, 0x86, 0xff) : CLR_BORDER,
+            245, 210);
+        surf.draw_text(tog_x, tog_y, tog_w, tog_h, tog_state ? L"ON" : L"OFF", tog_state ? CLR_BTN_TXT : CLR_OFF_TXT, g_font, DT_CENTER);
     }
 
-    BitBlt(dc, 0, 0, g_cx, g_cy, memDC, 0, 0, SRCCOPY);
+    // Subtle custom translucent scrollbar thumb on right edge
+    if (g_total_rows > vis_rows && vis_rows > 0) {
+        int track_h = list_h - 8;
+        int thumb_h = (std::max)(24, track_h * vis_rows / g_total_rows);
+        int max_scroll = (std::max)(1, g_total_rows - vis_rows);
+        int thumb_y = list_top + 4 + (track_h - thumb_h) * g_scroll_y / max_scroll;
+        surf.draw_aa_round_key(g_cx - 7, thumb_y, 4, thumb_h, 2.0f,
+            RGB(0x8f, 0xa3, 0xbf), RGB(0x8f, 0xa3, 0xbf), RGB(0x8f, 0xa3, 0xbf), 110, 0);
+    }
 
-    SelectObject(memDC, old_bmp);
-    DeleteObject(bmp);
-    DeleteDC(memDC);
+    surf.draw_border(0, 0, g_cx, g_cy, CLR_BORDER, 0xB0);
+    surf.blit_to(dc);
 
     EndPaint(hWnd, &ps);
 }
@@ -794,8 +822,6 @@ static LRESULT CALLBACK MainWndProc(HWND hWnd, UINT msg, WPARAM wParam, LPARAM l
         g_cy = rc.bottom - rc.top;
         int vis_rows = (g_cy - TITLE_H - 4) / ROW_H;
         g_scroll_y = (std::min)(g_scroll_y, (std::max)(0, g_total_rows - vis_rows));
-        SCROLLINFO si = {sizeof(si), SIF_RANGE | SIF_PAGE | SIF_POS, 0, (UINT)(std::max)(0, g_total_rows), (UINT)vis_rows, g_scroll_y, 0};
-        SetScrollInfo(hWnd, SB_VERT, &si, TRUE);
         InvalidateRect(hWnd, nullptr, FALSE);
         break;
     }
@@ -824,8 +850,6 @@ static LRESULT CALLBACK MainWndProc(HWND hWnd, UINT msg, WPARAM wParam, LPARAM l
         new_pos = (std::max)(0, (std::min)(max_scroll, new_pos));
         if (new_pos != g_scroll_y) {
             g_scroll_y = new_pos;
-            SCROLLINFO si = {sizeof(si), SIF_POS, 0, 0, 0, g_scroll_y, 0};
-            SetScrollInfo(hWnd, SB_VERT, &si, TRUE);
             InvalidateRect(hWnd, nullptr, FALSE);
         }
         break;
@@ -839,8 +863,6 @@ static LRESULT CALLBACK MainWndProc(HWND hWnd, UINT msg, WPARAM wParam, LPARAM l
         new_pos = (std::max)(0, (std::min)(max_scroll, new_pos));
         if (new_pos != g_scroll_y) {
             g_scroll_y = new_pos;
-            SCROLLINFO si = {sizeof(si), SIF_POS, 0, 0, 0, g_scroll_y, 0};
-            SetScrollInfo(hWnd, SB_VERT, &si, TRUE);
             InvalidateRect(hWnd, nullptr, FALSE);
         }
         break;
@@ -976,8 +998,6 @@ static LRESULT CALLBACK MainWndProc(HWND hWnd, UINT msg, WPARAM wParam, LPARAM l
         }
         int vis_rows = (g_cy - TITLE_H - 4) / ROW_H;
         g_scroll_y = (std::min)(g_scroll_y, (std::max)(0, g_total_rows - vis_rows));
-        SCROLLINFO si = {sizeof(si), SIF_RANGE | SIF_PAGE | SIF_POS, 0, (UINT)(std::max)(0, g_total_rows), (UINT)vis_rows, g_scroll_y, 0};
-        SetScrollInfo(hWnd, SB_VERT, &si, TRUE);
         InvalidateRect(hWnd, nullptr, FALSE);
         return 0;
     }
@@ -1038,17 +1058,14 @@ static void window_thread() {
     RegisterClassExW(&dc);
 
 
+    // Borderless popup without WS_THICKFRAME / WS_VSCROLL so Windows 10 DWM Acrylic Blur
+    // composites transparently behind the window (matching Calculator and LoaderWindow).
     HWND hWnd = CreateWindowExW(WS_EX_APPWINDOW, L"RavexDesktopGuiMain", L"RaveX Desktop Dashboard",
-        WS_POPUP | WS_THICKFRAME | WS_MINIMIZEBOX | WS_MAXIMIZEBOX | WS_VSCROLL,
+        WS_POPUP | WS_MINIMIZEBOX | WS_MAXIMIZEBOX,
         CW_USEDEFAULT, CW_USEDEFAULT, WIN_CX, WIN_CY,
         nullptr, nullptr, g_hinst, nullptr);
 
     if (hWnd) {
-        RECT rc = {0, 0, WIN_CX, WIN_CY};
-        AdjustWindowRect(&rc, WS_POPUP | WS_THICKFRAME | WS_VSCROLL, FALSE);
-        SetWindowPos(hWnd, nullptr, 0, 0, rc.right - rc.left, rc.bottom - rc.top,
-            SWP_NOMOVE | SWP_NOZORDER | SWP_NOACTIVATE);
-
         HMODULE self = nullptr;
         if (GetModuleHandleExW(GET_MODULE_HANDLE_EX_FLAG_FROM_ADDRESS | GET_MODULE_HANDLE_EX_FLAG_UNCHANGED_REFCOUNT,
                 (LPCWSTR)&window_thread, &self)) {
@@ -1067,6 +1084,7 @@ static void window_thread() {
     }
 
     ShowWindow(hWnd, SW_SHOW);
+    ravex::win_acrylic::apply(hWnd, 0x38, CLR_BG);
     UpdateWindow(hWnd);
 
     MSG msg;

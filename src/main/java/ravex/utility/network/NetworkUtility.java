@@ -234,7 +234,7 @@ public class NetworkUtility {
     public static void displayClientMessage(String message) {
         var mc = mc();
         if (mc.getPlayer() != null) {
-            mc.getPlayer().displayClientMessage(Component.literal(message), false);
+            mc.getPlayer().displayClientMessage(ravex.utility.client.ClientAlertUtility.formatChatComponent(message), false);
         }
     }
 

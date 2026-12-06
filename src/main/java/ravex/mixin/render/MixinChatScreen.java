@@ -17,6 +17,7 @@ import ravex.cmd.core.CmdReg;
 import ravex.manager.ModuleManager;
 import ravex.modules.Modules;
 import ravex.modules.client.Commands;
+import ravex.modules.render.Animations;
 import ravex.utility.render.ColorUtility;
 import ravex.utility.render.FontRenderUtility;
 import ravex.utility.render.Render2DUtility;
@@ -66,6 +67,106 @@ public abstract class MixinChatScreen {
     private double ravex$lastMouseY = Double.NaN;
     @Unique
     private String ravex$lastInput = "";
+
+    @Unique private boolean ravex$chatAnimInit = false;
+    @Unique private long ravex$chatOpenNs = 0L;
+    @Unique private boolean ravex$chatClosing = false;
+    @Unique private boolean ravex$chatForceClose = false;
+    @Unique private long ravex$chatCloseNs = 0L;
+    @Unique private boolean ravex$chatPosePushed = false;
+
+    @Inject(method = "init", at = @At("HEAD"))
+    private void ravex$onChatInitAnim(CallbackInfo ci) {
+        if (!ravex$chatAnimInit) {
+            ravex$chatAnimInit = true;
+            ravex$chatOpenNs = System.nanoTime();
+            ravex$chatClosing = false;
+            ravex$chatForceClose = false;
+        }
+    }
+
+    @Inject(method = "onClose", at = @At("HEAD"), cancellable = true)
+    private void ravex$onChatCloseAnim(CallbackInfo ci) {
+        if (ravex$chatForceClose || !Animations.chatOpenEnabled()) return;
+        if (!ravex$chatClosing) {
+            ravex$chatClosing = true;
+            ravex$chatCloseNs = System.nanoTime();
+        }
+        ci.cancel();
+    }
+
+    @Inject(method = "render", at = @At("HEAD"))
+    private void ravex$onChatRenderHead(GuiGraphics graphics, int mouseX, int mouseY, float partialTick, CallbackInfo ci) {
+        ravex$chatPosePushed = false;
+        ChatScreen self = (ChatScreen) (Object) this;
+        if (!Animations.chatOpenEnabled()) {
+            if (ravex$chatClosing && !ravex$chatForceClose) {
+                ravex$chatForceClose = true;
+                self.onClose();
+            }
+            return;
+        }
+
+        Animations anim = Modules.get(Animations.class);
+        double speed = anim != null ? Math.max(0.3, anim.chatOpenSpeed) : 1.0;
+        String mode = anim != null && anim.chatOpenMode != null ? anim.chatOpenMode : "Slide";
+
+        long now = System.nanoTime();
+        float progress;
+        if (ravex$chatClosing) {
+            float durNs = (float) (145_000_000.0 / speed);
+            float t = (now - ravex$chatCloseNs) / durNs;
+            if (t >= 1.0f) {
+                if (!ravex$chatForceClose) {
+                    ravex$chatForceClose = true;
+                    self.onClose();
+                }
+                progress = 0.0f;
+            } else {
+                float c = Math.max(0f, t);
+                progress = 1.0f - c * c;
+            }
+        } else {
+            float durNs = (float) (185_000_000.0 / speed);
+            float t = ravex$chatOpenNs == 0L ? 1.0f : (now - ravex$chatOpenNs) / durNs;
+            if (t >= 1.0f) {
+                progress = 1.0f;
+            } else {
+                float u = 1.0f - Math.max(0f, t);
+                progress = 1.0f - u * u * u;
+            }
+        }
+
+        if (progress < 0.999f) {
+            var pose = graphics.pose();
+            pose.pushMatrix();
+            ravex$chatPosePushed = true;
+            float barY = self.height - 8f;
+            float barX = self.width * 0.5f;
+            if ("Pop".equals(mode)) {
+                float scale = 0.80f + 0.20f * progress;
+                float slideY = (1.0f - progress) * 12f;
+                pose.translate(barX, barY + slideY);
+                pose.scale(scale, scale);
+                pose.translate(-barX, -barY);
+            } else if ("Fade".equals(mode)) {
+                float slideY = (1.0f - progress) * 8f;
+                pose.translate(0f, slideY);
+            } else {
+                // Slide up smoothly from below bottom edge
+                float slideY = (1.0f - progress) * 22f;
+                pose.translate(0f, slideY);
+            }
+        }
+    }
+
+    @Inject(method = "render", at = @At("RETURN"))
+    private void ravex$onChatRenderReturn(GuiGraphics graphics, int mouseX, int mouseY, float partialTick, CallbackInfo ci) {
+        if (ravex$chatPosePushed) {
+            graphics.pose().popMatrix();
+            ravex$chatPosePushed = false;
+        }
+    }
 
     @Unique
     private boolean ravex$prefixActive() {
@@ -300,7 +401,7 @@ public abstract class MixinChatScreen {
                         return;
                     }
                 } else {
-                    ravex$cached = new ArrayList<>(CmdReg.INSTANCE.getCommands().values());
+                    ravex$cached = new ArrayList<>(new LinkedHashSet<>(CmdReg.INSTANCE.getCommands().values()));
                     String token = cmdName.toLowerCase();
                     ravex$cached.removeIf(c -> !c.getName().toLowerCase().startsWith(token));
                 }

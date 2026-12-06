@@ -21,7 +21,7 @@ public class ProfilesScreen extends Screen {
     private int scrollOffset;
 
     private boolean creatingNew;
-    private String newName = "";
+    private final ravex.utility.render.TextInputState nameInput = new ravex.utility.render.TextInputState(32, cp -> cp >= 32 && cp != 127);
     private boolean nameFocused;
 
     private String statusMessage = "";
@@ -113,12 +113,24 @@ public class ProfilesScreen extends Screen {
 
         if (creatingNew) {
             renderCreateDialog(graphics, mouseX, mouseY, activeColor);
+            if (nameInput.isDragging() || nameInput.containsLastBox(mouseX, mouseY)) {
+                ravex.utility.misc.CursorUtility.setIbeam();
+            } else {
+                ravex.utility.misc.CursorUtility.reset();
+            }
         } else {
             renderToolbar(graphics, mouseX, mouseY, activeColor);
+            ravex.utility.misc.CursorUtility.reset();
         }
 
         super.render(graphics, mouseX, mouseY, partialTicks);
         graphics.pose().popMatrix();
+    }
+
+    @Override
+    public void removed() {
+        ravex.utility.misc.CursorUtility.reset();
+        super.removed();
     }
 
     private void renderCreateDialog(GuiGraphics graphics, int mouseX, int mouseY, int activeColor) {
@@ -138,12 +150,8 @@ public class ProfilesScreen extends Screen {
         int inputW = dlgW - 20;
         int inputH = 16;
         SubScreenStyle.input(graphics, inputX, inputY, inputW, inputH, activeColor);
-            String display = newName.isEmpty() ? ravex.utility.misc.LanguageUtility.t("prof_name_hint") : newName;
-        FontRenderUtility.drawString(graphics, display, inputX + 4, inputY + 3, newName.isEmpty() ? 0xFF505060 : 0xFFD0D0E0, false);
-        if (nameFocused && (System.currentTimeMillis() / 500) % 2 == 0) {
-            int shownW = FontRenderUtility.getStringWidth(display);
-            graphics.fill(inputX + 4 + shownW + 1, inputY + 3, inputX + 4 + shownW + 2, inputY + 13, 0xFFE8E8F2);
-        }
+        nameInput.render(graphics, inputX + 4, inputY + 3, inputW - 8, inputY, inputH,
+            0xFFD0D0E0, activeColor, nameFocused, ravex.utility.misc.LanguageUtility.t("prof_name_hint"), 0xFF505060, false);
 
         int btnY = dlgY + 60;
         int btnW = 80;
@@ -216,7 +224,8 @@ public class ProfilesScreen extends Screen {
 
         if (mx >= 20 && mx <= 20 + btnW && my >= tbY && my <= tbY + btnH) {
             creatingNew = true;
-            newName = "";
+            nameInput.clear();
+            nameFocused = true;
             return true;
         }
 
@@ -281,12 +290,14 @@ public class ProfilesScreen extends Screen {
         int btnH = 14;
 
         if (mx >= dlgX + 15 && mx <= dlgX + 15 + btnW && my >= btnY && my <= btnY + btnH) {
-            String name = newName.isEmpty() ? "Profile_" + (profiles.size() + 1) : newName;
+            String raw = nameInput.getText();
+            String name = raw.isEmpty() ? "Profile_" + (profiles.size() + 1) : raw;
             Profile p = ProfileManager.INSTANCE.captureCurrent(name);
             ProfileManager.INSTANCE.saveProfile(p);
             profiles.add(p);
             creatingNew = false;
             nameFocused = false;
+            nameInput.stopDragging();
             selectedIndex = profiles.size() - 1;
             statusMessage = ravex.utility.misc.LanguageUtility.t("prof_saved", name);
             statusTimer = 60;
@@ -296,6 +307,7 @@ public class ProfilesScreen extends Screen {
         if (mx >= dlgX + dlgW - 15 - btnW && mx <= dlgX + dlgW - 15 && my >= btnY && my <= btnY + btnH) {
             creatingNew = false;
             nameFocused = false;
+            nameInput.stopDragging();
             return true;
         }
 
@@ -305,11 +317,27 @@ public class ProfilesScreen extends Screen {
         int inputH = 16;
         if (mx >= inputX && mx <= inputX + inputW && my >= inputY && my <= inputY + inputH) {
             nameFocused = true;
+            nameInput.handleMouseClicked(mx, 0);
             return true;
         }
 
         nameFocused = false;
+        nameInput.stopDragging();
         return true;
+    }
+
+    @Override
+    public boolean mouseDragged(MouseButtonEvent event, double dragX, double dragY) {
+        if (creatingNew && nameFocused && nameInput.handleMouseDragged(event.x(), event.button())) {
+            return true;
+        }
+        return super.mouseDragged(event, dragX, dragY);
+    }
+
+    @Override
+    public boolean mouseReleased(MouseButtonEvent event) {
+        nameInput.stopDragging();
+        return super.mouseReleased(event);
     }
 
     @Override
@@ -317,19 +345,23 @@ public class ProfilesScreen extends Screen {
         int key = event.key();
 
         if (creatingNew) {
-            if (key == org.lwjgl.glfw.GLFW.GLFW_KEY_ESCAPE) { creatingNew = false; nameFocused = false; return true; }
-            if (key == org.lwjgl.glfw.GLFW.GLFW_KEY_BACKSPACE && !newName.isEmpty()) { newName = newName.substring(0, newName.length() - 1); return true; }
-            if (key == org.lwjgl.glfw.GLFW.GLFW_KEY_ENTER) {
-                String name = newName.isEmpty() ? "Profile_" + (profiles.size() + 1) : newName;
+            if (key == org.lwjgl.glfw.GLFW.GLFW_KEY_ESCAPE) { creatingNew = false; nameFocused = false; nameInput.stopDragging(); return true; }
+            if (key == org.lwjgl.glfw.GLFW.GLFW_KEY_ENTER || key == org.lwjgl.glfw.GLFW.GLFW_KEY_KP_ENTER) {
+                String raw = nameInput.getText();
+                String name = raw.isEmpty() ? "Profile_" + (profiles.size() + 1) : raw;
                 Profile p = ProfileManager.INSTANCE.captureCurrent(name);
                 ProfileManager.INSTANCE.saveProfile(p);
                 profiles.add(p);
                 creatingNew = false;
                 nameFocused = false;
+                nameInput.stopDragging();
                 selectedIndex = profiles.size() - 1;
                 statusMessage = ravex.utility.misc.LanguageUtility.t("prof_saved", name);
                 statusTimer = 60;
+                return true;
             }
+            if (!nameFocused) nameFocused = true;
+            nameInput.handleKeyPressed(key);
             return true;
         }
 
@@ -343,14 +375,9 @@ public class ProfilesScreen extends Screen {
 
     @Override
     public boolean charTyped(CharacterEvent event) {
-        String text = event.codepointAsString();
-        if (text.isEmpty()) return true;
-        char c = text.charAt(0);
-        if (c < 32 || c > 126) return true;
-
         if (creatingNew) {
             if (!nameFocused) nameFocused = true;
-            if (newName.length() < 32) newName += text;
+            nameInput.handleCharTyped(event.codepointAsString());
             return true;
         }
         return super.charTyped(event);

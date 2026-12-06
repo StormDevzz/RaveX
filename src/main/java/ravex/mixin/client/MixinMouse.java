@@ -102,7 +102,7 @@ public class MixinMouse {
         if (mc.player == null) return;
 
         boolean chatOpen = mc.screen instanceof ChatScreen;
-        if (buttonInfo.button() == 0 && (chatOpen || Modules.get(Hud.class).dragEnabled)) {
+        if (buttonInfo.button() == 0 && chatOpen) {
             if (action == 1) {
                 if (mc.screen == null || chatOpen) {
                     double mx = mc.mouseHandler.xpos() * mc.getWindow().getGuiScaledWidth() / mc.getWindow().getWidth();

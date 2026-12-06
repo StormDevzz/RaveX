@@ -34,7 +34,7 @@ set_target_properties(ravex_mediaquery PROPERTIES
 
 if(WIN32)
     set_target_properties(ravex_mediaquery PROPERTIES PREFIX "")
-    target_link_libraries(ravex_mediaquery PRIVATE winhttp)
+    target_link_libraries(ravex_mediaquery PRIVATE winhttp shell32 ole32 gdi32 user32 uuid advapi32)
 else()
     set_target_properties(ravex_mediaquery PROPERTIES PREFIX "lib")
 endif()

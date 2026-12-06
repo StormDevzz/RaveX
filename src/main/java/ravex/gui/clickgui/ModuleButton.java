@@ -37,6 +37,7 @@ public class ModuleButton {
     private float inlineScrollAnim = 0f;
     private float searchReveal = 1.0f;
     private float lastRevealH = 1.0f;
+    private float searchMatchAnim = 0.0f;
     private boolean matchesSearch = true;
 
     public static void tickAllGears() {
@@ -176,6 +177,7 @@ public class ModuleButton {
         bindingShowAnim = 0.0f;
         searchReveal = 1.0f;
         lastRevealH = 1.0f;
+        searchMatchAnim = 0.0f;
         matchesSearch = true;
     }
 
@@ -183,21 +185,25 @@ public class ModuleButton {
 
     public void updateSearchReveal(boolean matches, boolean hasQuery) {
         matchesSearch = matches;
+        float dt = Math.min(0.05f, Math.max(0.001f, frameDt));
         float target = (!hasQuery || matches) ? 1.0f : 0.0f;
-        if (searchReveal < target)
-            searchReveal = Math.min(target, searchReveal + 0.35f);
-        else if (searchReveal > target)
-            searchReveal = Math.max(target, searchReveal - 0.30f);
-        // same factor as the panel height math
-        lastRevealH = (!hasQuery || matches) ? 1.0f : searchReveal;
+        float speed = target > searchReveal ? 15f : 19f;
+        searchReveal += (target - searchReveal) * (1f - (float) Math.exp(-dt * speed));
+        if (Math.abs(target - searchReveal) < 0.003f) searchReveal = target;
+        lastRevealH = searchReveal * searchReveal * (3f - 2f * searchReveal);
+
+        float matchTarget = (hasQuery && matches) ? 1.0f : 0.0f;
+        searchMatchAnim += (matchTarget - searchMatchAnim) * (1f - (float) Math.exp(-dt * 14f));
+        if (Math.abs(matchTarget - searchMatchAnim) < 0.003f) searchMatchAnim = matchTarget;
     }
 
     // row height this frame, also used to skip offscreen rows
     public int getLayoutHeight(int panelWidth) {
+        if (lastRevealH < 0.005f) return 0;
         int btnH = (int) ModuleManager.get(ClickGui.class).buttonHeight;
-        int row = Math.max(1, (int) (btnH * lastRevealH)) + 2;
+        int row = Math.max(0, Math.round((btnH + 2) * lastRevealH));
         if (!parameterElements.isEmpty() && expandAnim > 0.0001f) {
-            row += (int) (getExpandedHeight(panelWidth) * lastRevealH);
+            row += Math.round(getExpandedHeight(panelWidth) * lastRevealH);
         }
         return row;
     }
@@ -249,9 +255,7 @@ public class ModuleButton {
 
     public void render(GuiGraphics graphics, int x, int y, int width, int mouseX, int mouseY, int[] currentYOut, String searchQuery, int viewTop, int viewBot) {
         int currentY = currentYOut[0];
-        if (lastRevealH < 0.001f) {
-            // search hidden rows still take layout space
-            currentYOut[0] = currentY + getLayoutHeight(width);
+        if (lastRevealH < 0.005f) {
             return;
         }
         int btnH = (int) ModuleManager.get(ClickGui.class).buttonHeight;
@@ -259,9 +263,12 @@ public class ModuleButton {
         int btnX = x + 2;
         int btnW = width - 4;
 
-        boolean inRect = mouseX >= btnX && mouseX <= btnX + btnW && mouseY >= currentY && mouseY <= currentY + btnH
+        boolean inRect = lastRevealH > 0.55f
+            && mouseX >= btnX && mouseX <= btnX + btnW && mouseY >= currentY && mouseY <= currentY + btnH
             && currentY + btnH > viewTop && currentY < viewBot;
         boolean hovered = inRect;
+        boolean searching = searchQuery != null && !searchQuery.isEmpty();
+        if (searching && !matchesSearch) hovered = false;
         if (inRect && btnRadius > 0) {
             if (mouseX < btnX + btnRadius) {
                 float dx = (btnX + btnRadius) - mouseX;
@@ -318,17 +325,18 @@ public class ModuleButton {
         }
 
         // shrink while LMB held, spring back on release
-        float pressTarget = (hovered && lmbDown) ? 1.0f : 0.0f;
+        float pressTarget = (hovered && lmbDown && (!searching || matchesSearch)) ? 1.0f : 0.0f;
         float pressSpeed = pressTarget > pressAnim ? PRESS_DOWN_SPEED : PRESS_UP_SPEED;
         float pressStep = 1f - (float) Math.exp(-getFrameDt() * pressSpeed);
         pressAnim += (pressTarget - pressAnim) * pressStep;
         if (Math.abs(pressTarget - pressAnim) < 0.003f) pressAnim = pressTarget;
         float pressEased = AnimationUtility.Easing.CUBIC_OUT.apply(Math.max(0f, Math.min(1f, pressAnim)));
         float pressScale = 1f - (1f - PRESS_SCALE_MIN) * pressEased;
-        boolean scaled = pressScale < 0.999f;
+        boolean revealAnimating = lastRevealH < 0.998f;
+        boolean scaled = pressScale < 0.999f || revealAnimating;
 
         int activeColor = ColorUtility.getActiveColor();
-        int btnAlpha = (int) ModuleManager.get(ClickGui.class).buttonOpacity;
+        int btnAlpha = Math.round((int) ModuleManager.get(ClickGui.class).buttonOpacity * lastRevealH);
         int disabledBg = ColorUtility.withAlpha(0x252530, btnAlpha);
 
         int mergedBg = disabledBg;
@@ -358,7 +366,14 @@ public class ModuleButton {
         float pressCy = currentY + btnH / 2f;
         if (scaled || shaking) {
             graphics.pose().pushMatrix();
-            if (scaled) {
+            if (revealAnimating) {
+                float slideX = (1f - lastRevealH) * -8f;
+                float scaleY = Math.max(0.06f, lastRevealH);
+                graphics.pose().translate(btnX + slideX, currentY);
+                graphics.pose().scale(1f, scaleY);
+                graphics.pose().translate(-btnX, -currentY);
+            }
+            if (pressScale < 0.999f) {
                 graphics.pose().translate(pressCx, pressCy);
                 graphics.pose().scale(pressScale, pressScale);
                 graphics.pose().translate(-pressCx, -pressCy);
@@ -408,14 +423,22 @@ public class ModuleButton {
                 (float) circleX, (float) circleY, 26.0f, 13.0f, whiteGlow);
         }
 
-        if (searchQuery != null && !searchQuery.isEmpty() && matchesSearch) {
-            int searchBg = ColorUtility.overlay(mergedBg, ColorUtility.withAlpha(activeColor, 30));
-            Render2DUtility.drawRound(graphics, x + 2, currentY, width - 4, btnH, btnRadius, searchBg);
+        if (searchMatchAnim > 0.01f) {
+            float mEase = searchMatchAnim * searchMatchAnim * (3f - 2f * searchMatchAnim);
+            int searchBg = ColorUtility.withAlpha(activeColor, Math.round(32 * mEase * lastRevealH));
+            Render2DUtility.drawRound(graphics, btnX, currentY, btnW, btnH, btnRadius, searchBg);
+            int barH = Math.max(4, Math.round((btnH - 6) * mEase));
+            int barY = currentY + (btnH - barH) / 2;
+            ravex.utility.render.KawaseBlur.drawRoundedSolid(graphics, btnX + 2, barY, 2, barH, 1,
+                ColorUtility.withAlpha(activeColor, Math.round(230 * mEase * lastRevealH)));
         }
 
         int baseColor = ColorUtility.interpolate(0xFFB0B0C0, activeColor, enableAnim);
         // label brightens with hoverProgress, not the hover flag
         int textColor = ColorUtility.interpolate(baseColor, 0xFFFFFFFF, AnimationUtility.Easing.CUBIC_OUT.apply(hoverProgress));
+        if (searchMatchAnim > 0.01f) {
+            textColor = ColorUtility.interpolate(textColor, 0xFFF2F6FF, searchMatchAnim * 0.45f);
+        }
 
         String displayName = ravex.utility.misc.LanguageUtility.moduleName(module.getName());
         boolean binding = ClickGUI.bindingModuleButton == this;
@@ -451,11 +474,11 @@ public class ModuleButton {
         int textX = x + (int) ModuleManager.get(ravex.modules.client.Settings.class).moduleTextX;
 
         float bindingEase = AnimationUtility.Easing.CUBIC_OUT.apply(bindingShowAnim);
-        float nameAlpha = 1f - bindingEase;
+        float nameAlpha = (1f - bindingEase) * lastRevealH;
         if (nameAlpha > 0.01f) {
             int nameColor = ColorUtility.withAlpha(textColor, (int) (nameAlpha * 255));
             if (searchQuery != null && !searchQuery.isEmpty() && !module.getName().isEmpty()) {
-                renderHighlightedName(graphics, displayName, textX, textY, nameColor, searchQuery);
+                renderHighlightedName(graphics, displayName, textX, textY, nameColor, searchQuery, nameAlpha);
             } else {
                 FontRenderUtility.drawString(graphics, displayName, textX, textY, nameColor, true);
             }
@@ -583,12 +606,6 @@ public class ModuleButton {
             if (expandAnim < 0.0001f) expandAnim = 0.0f;
         }
 
-        boolean searching = searchQuery != null && !searchQuery.isEmpty();
-        float revealH = lastRevealH;
-        if (revealH < 0.99f) {
-            int fadeAlpha = (int)((1.0f - revealH) * 200);
-            Render2DUtility.drawRound(graphics, x + 2, currentYOut[0], width - 4, btnH, Math.min((int) ModuleManager.get(ClickGui.class).cornerRadius, btnH / 2), (fadeAlpha << 24) | 0x050510);
-        }
         // same value the panel height math uses
         currentYOut[0] = currentYOut[0] + getLayoutHeight(width);
     }
@@ -620,7 +637,7 @@ public class ModuleButton {
         }
     }
 
-    private void renderHighlightedName(GuiGraphics graphics, String text, int x, int y, int baseColor, String query) {
+    private void renderHighlightedName(GuiGraphics graphics, String text, int x, int y, int baseColor, String query, float alpha) {
         int fontH = FontRenderUtility.getFontHeight();
         int[] match = ravex.utility.misc.SearchUtility.findMatch(text, query);
         if (match == null) {
@@ -640,9 +657,15 @@ public class ModuleButton {
         }
 
         String matched = text.substring(matchIdx, matchIdx + queryLen);
-        graphics.fill(currentX - 1, y - 1, currentX + FontRenderUtility.getStringWidth(matched) + 1, y + fontH + 1, 0x44FFAA00);
-        FontRenderUtility.drawString(graphics, matched, currentX, y, 0xFFFFFF80, true);
-        currentX += FontRenderUtility.getStringWidth(matched);
+        int matchedW = FontRenderUtility.getStringWidth(matched);
+        int active = ColorUtility.getActiveColor();
+        float mEase = Math.max(0.25f, searchMatchAnim);
+        int pillBg = ColorUtility.withAlpha(active, Math.round(92 * mEase * alpha));
+        int pillBorder = ColorUtility.withAlpha(active, Math.round(165 * mEase * alpha));
+        ravex.utility.render.KawaseBlur.drawRoundedSolid(graphics, currentX - 2, y - 1, matchedW + 4, fontH + 1, 3, pillBg);
+        ravex.utility.render.KawaseBlur.drawRoundedOutline(graphics, currentX - 2, y - 1, matchedW + 4, fontH + 1, 3, 0.75f, pillBorder);
+        FontRenderUtility.drawString(graphics, matched, currentX, y, ColorUtility.withAlpha(0xFFFFFFFF, Math.round(255 * alpha)), true);
+        currentX += matchedW;
 
         if (matchIdx + queryLen < text.length()) {
             FontRenderUtility.drawString(graphics, text.substring(matchIdx + queryLen), currentX, y, baseColor, true);
@@ -651,11 +674,15 @@ public class ModuleButton {
 
     public boolean mouseClicked(double mouseX, double mouseY, int button, int x, int width, int[] currentYOut, net.minecraft.client.Minecraft mc) {
         int currentY = currentYOut[0];
+        int advanceY = getLayoutHeight(width);
+        if (lastRevealH < 0.45f) {
+            currentYOut[0] = currentY + advanceY;
+            return false;
+        }
         int btnH = (int) ModuleManager.get(ClickGui.class).buttonHeight;
         int gap = 2;
         int paramH = expanded ? getExpandedHeight(width) : 0;
         int totalH = btnH + paramH + (expanded ? gap : 0);
-        int advanceY = btnH + paramH + gap;
 
         if (mouseX >= x && mouseX <= x + width && mouseY >= currentY && mouseY <= currentY + totalH) {
             if (mouseY <= currentY + btnH) {

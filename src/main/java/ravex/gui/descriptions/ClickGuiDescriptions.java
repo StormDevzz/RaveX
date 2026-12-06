@@ -27,7 +27,7 @@ public class ClickGuiDescriptions {
         DESCRIPTIONS.put("NameTags", "Show names");
         DESCRIPTIONS.put("LogoutSpots", "Shows where players logged out");
         DESCRIPTIONS.put("Tracers", "Draw lines");
-        DESCRIPTIONS.put("ChinaHat", "Cone hat on heads");
+        DESCRIPTIONS.put("Hat", "Cone and top hat styles on heads");
         DESCRIPTIONS.put("Trigger", "Attack on hover");
         DESCRIPTIONS.put("MaceSwap", "Swap to mace");
         DESCRIPTIONS.put("Hud", "Screen overlay");
@@ -42,7 +42,7 @@ public class ClickGuiDescriptions {
         DESCRIPTIONS.put("SourceFiller", "Remove water");
         DESCRIPTIONS.put("AirPlace", "Place in air");
         DESCRIPTIONS.put("Scaffold", "Place bridges");
-        DESCRIPTIONS.put("Shaders", "Neon glow");
+        DESCRIPTIONS.put("Shaders", "Visual effects for hands, items and players");
         DESCRIPTIONS.put("FreeLook", "Free look");
         DESCRIPTIONS.put("FreeCam", "Free camera");
         DESCRIPTIONS.put("ViewClip", "See through blocks");
@@ -152,7 +152,7 @@ public class ClickGuiDescriptions {
         DESCRIPTIONS.put("Phase", "Walk through walls");
         DESCRIPTIONS.put("MineAnimation", "Hide cracks");
         DESCRIPTIONS.put("HighJump", "High jump");
-        DESCRIPTIONS.put("FastStairs", "Climb fast");
+        DESCRIPTIONS.put("FastClimb", "Faster ladders, water and stair climbing");
         DESCRIPTIONS.put("NoFall", "Safe fall");
         DESCRIPTIONS.put("Elytra++", "Elytra fly");
         DESCRIPTIONS.put("Flight", "Flip flop nga");

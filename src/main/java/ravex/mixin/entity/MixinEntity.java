@@ -8,6 +8,7 @@ import net.minecraft.world.entity.monster.Monster;
 import org.spongepowered.asm.mixin.Mixin;
 import org.spongepowered.asm.mixin.injection.At;
 import org.spongepowered.asm.mixin.injection.Inject;
+import org.spongepowered.asm.mixin.injection.ModifyVariable;
 import org.spongepowered.asm.mixin.injection.callback.CallbackInfo;
 import org.spongepowered.asm.mixin.injection.callback.CallbackInfoReturnable;
 import ravex.modules.combat.Hitboxes;
@@ -164,22 +165,27 @@ public abstract class MixinEntity {
             if (self instanceof Player) {
                 if (Modules.get(ESP.class).players) {
                     cir.setReturnValue(Modules.get(ESP.class).playerColor);
+                    return;
                 }
             } else if (self instanceof Monster) {
                 if (Modules.get(ESP.class).monsters) {
                     cir.setReturnValue(Modules.get(ESP.class).mobColor);
+                    return;
                 }
             } else if (self instanceof net.minecraft.world.entity.animal.Animal || self instanceof net.minecraft.world.entity.ambient.AmbientCreature) {
                 if (Modules.get(ESP.class).animals) {
                     cir.setReturnValue(Modules.get(ESP.class).animalColor);
+                    return;
                 }
             } else if (self instanceof net.minecraft.world.entity.item.ItemEntity) {
                 if (Modules.get(ESP.class).items) {
                     cir.setReturnValue(Modules.get(ESP.class).itemColor);
+                    return;
                 }
             } else if (self instanceof net.minecraft.world.entity.decoration.ItemFrame) {
                 if (Modules.get(ESP.class).frames) {
                     cir.setReturnValue(Modules.get(ESP.class).frameColor);
+                    return;
                 }
             }
         }
@@ -254,7 +260,8 @@ public abstract class MixinEntity {
     private void onIsInWater(CallbackInfoReturnable<Boolean> cir) {
         Entity self = (Entity)(Object)this;
         if (self == MinecraftWrapper.getInstance().player) {
-            if (Modules.enabled(LiquidControl.class) && Modules.get(LiquidControl.class).water) {
+            if (Modules.enabled(LiquidControl.class) && Modules.get(LiquidControl.class).water
+                    && Modules.get(LiquidControl.class).waterPhysics) {
                 cir.setReturnValue(false);
             }
         }
@@ -264,7 +271,8 @@ public abstract class MixinEntity {
     private void onIsInLava(CallbackInfoReturnable<Boolean> cir) {
         Entity self = (Entity)(Object)this;
         if (self == MinecraftWrapper.getInstance().player) {
-            if (Modules.enabled(LiquidControl.class) && Modules.get(LiquidControl.class).lava) {
+            if (Modules.enabled(LiquidControl.class) && Modules.get(LiquidControl.class).lava
+                    && Modules.get(LiquidControl.class).lavaPhysics) {
                 cir.setReturnValue(false);
             }
         }
@@ -274,10 +282,32 @@ public abstract class MixinEntity {
     private void onUpdateInWaterStateAndDoFluidPushing(CallbackInfoReturnable<Boolean> cir) {
         Entity self = (Entity)(Object)this;
         if (self == MinecraftWrapper.getInstance().player) {
-            if (Modules.enabled(LiquidControl.class) && Modules.get(LiquidControl.class).water) {
+            if (Modules.enabled(LiquidControl.class) && Modules.get(LiquidControl.class).water
+                    && Modules.get(LiquidControl.class).waterPhysics) {
                 cir.setReturnValue(false);
             }
         }
+    }
+
+    @Inject(method = "isPushedByFluid()Z", at = @At("HEAD"), cancellable = true)
+    private void onIsPushedByFluid(CallbackInfoReturnable<Boolean> cir) {
+        if (Modules.enabled(NoPush.class) && Modules.get(NoPush.class).liquid) {
+            Entity self = (Entity)(Object)this;
+            if (self instanceof net.minecraft.client.player.LocalPlayer) {
+                cir.setReturnValue(false);
+            }
+        }
+    }
+
+    @ModifyVariable(method = "updateFluidHeightAndDoFluidPushing(Lnet/minecraft/tags/TagKey;D)Z", at = @At("HEAD"), argsOnly = true, ordinal = 0)
+    private double onFluidPushScale(double flowScale) {
+        if (Modules.enabled(NoPush.class) && Modules.get(NoPush.class).liquid) {
+            Entity self = (Entity)(Object)this;
+            if (self instanceof net.minecraft.client.player.LocalPlayer) {
+                return 0.0D;
+            }
+        }
+        return flowScale;
     }
 
     @Inject(method = "updateFluidHeightAndDoFluidPushing(Lnet/minecraft/tags/TagKey;D)Z", at = @At("HEAD"), cancellable = true)
@@ -285,18 +315,22 @@ public abstract class MixinEntity {
         Entity self = (Entity)(Object)this;
         if (self == MinecraftWrapper.getInstance().player) {
             if (Modules.enabled(LiquidControl.class)) {
-                boolean bypassWater = Modules.get(LiquidControl.class).water;
-                boolean bypassLava = Modules.get(LiquidControl.class).lava;
+                boolean bypassWater = Modules.get(LiquidControl.class).water
+                        && Modules.get(LiquidControl.class).waterPhysics
+                        && Modules.get(LiquidControl.class).waterPush;
+                boolean bypassLava = Modules.get(LiquidControl.class).lava
+                        && Modules.get(LiquidControl.class).lavaPhysics
+                        && Modules.get(LiquidControl.class).lavaPush;
                 boolean bypassOthers = Modules.get(LiquidControl.class).others;
 
                 if (tag.equals(net.minecraft.tags.FluidTags.WATER) && bypassWater) {
                     cir.setReturnValue(false);
                 } else if (tag.equals(net.minecraft.tags.FluidTags.LAVA) && bypassLava) {
                     cir.setReturnValue(false);
-                } else if (bypassOthers) {
-                    if (!tag.equals(net.minecraft.tags.FluidTags.WATER) && !tag.equals(net.minecraft.tags.FluidTags.LAVA)) {
-                        cir.setReturnValue(false);
-                    }
+                } else if (bypassOthers
+                        && !tag.equals(net.minecraft.tags.FluidTags.WATER)
+                        && !tag.equals(net.minecraft.tags.FluidTags.LAVA)) {
+                    cir.setReturnValue(false);
                 }
             }
         }
@@ -307,18 +341,20 @@ public abstract class MixinEntity {
         Entity self = (Entity)(Object)this;
         if (self == MinecraftWrapper.getInstance().player) {
             if (Modules.enabled(LiquidControl.class)) {
-                boolean bypassWater = Modules.get(LiquidControl.class).water;
-                boolean bypassLava = Modules.get(LiquidControl.class).lava;
+                boolean bypassWater = Modules.get(LiquidControl.class).water
+                        && Modules.get(LiquidControl.class).waterOverlay;
+                boolean bypassLava = Modules.get(LiquidControl.class).lava
+                        && Modules.get(LiquidControl.class).lavaOverlay;
                 boolean bypassOthers = Modules.get(LiquidControl.class).others;
 
                 if (tag.equals(net.minecraft.tags.FluidTags.WATER) && bypassWater) {
                     cir.setReturnValue(false);
                 } else if (tag.equals(net.minecraft.tags.FluidTags.LAVA) && bypassLava) {
                     cir.setReturnValue(false);
-                } else if (bypassOthers) {
-                    if (!tag.equals(net.minecraft.tags.FluidTags.WATER) && !tag.equals(net.minecraft.tags.FluidTags.LAVA)) {
-                        cir.setReturnValue(false);
-                    }
+                } else if (bypassOthers
+                        && !tag.equals(net.minecraft.tags.FluidTags.WATER)
+                        && !tag.equals(net.minecraft.tags.FluidTags.LAVA)) {
+                    cir.setReturnValue(false);
                 }
             }
         }

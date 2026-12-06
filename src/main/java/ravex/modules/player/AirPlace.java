@@ -30,7 +30,7 @@ public static net.minecraft.world.phys.Vec3 highlightPos = null;
     private final Random random = new Random();
     @Parameter(name = "Render")
     public boolean render = true;
-    @Parameter(name = "Animate")
+    @Parameter(name = "Animate", visible = "render")
     public boolean animate = true;
     @Parameter(name = "HighlightColor", color = true, visible = "render")
     public int highlightColor = 0xFF40A9F8;
@@ -40,18 +40,12 @@ public static net.minecraft.world.phys.Vec3 highlightPos = null;
     public net.minecraft.core.BlockPos currentTarget = null;
     private long lastPlaceTime = 0;
     public void onEnable() {
-        highlightPos = null;
-        renderAlpha = 0.0f;
-        renderSize = 0.0;
         currentTarget = null;
         fadeAnim.reset();
         sizeAnim.reset();
         slideAnim.reset();
     }
     public void onDisable() {
-        highlightPos = null;
-        renderAlpha = 0.0f;
-        renderSize = 0.0;
         currentTarget = null;
     }
     public void onTick() {

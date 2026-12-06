@@ -64,6 +64,13 @@ public class MixinParticleEngine {
                 cir.setReturnValue(null);
             } else if (Modules.get(NoRender.class).sprint && options.getType() == ParticleTypes.CLOUD) {
                 cir.setReturnValue(null);
+            } else if (Modules.get(NoRender.class).hitParticles && (
+                options.getType() == ParticleTypes.CRIT ||
+                options.getType() == ParticleTypes.ENCHANTED_HIT ||
+                options.getType() == ParticleTypes.DAMAGE_INDICATOR ||
+                options.getType() == ParticleTypes.SWEEP_ATTACK
+            )) {
+                cir.setReturnValue(null);
             }
         }
     }

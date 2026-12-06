@@ -21,4 +21,7 @@ You are an AI coding assistant contributing to **RaveX** - a Fabric Minecraft 1.
 ## Verification
 
 - Build: `./gradlew build`
+- Tests: `./gradlew test` (JUnit 5, headless; the first run downloads JUnit, afterwards `--offline` works)
+- A pre-commit hook runs `compileJava` + `test` on every commit. Enable it once per clone:
+  `git config core.hooksPath .githooks`
 - Ensure no direct `Minecraft.getInstance()` calls slipped in when a wrapper exists.

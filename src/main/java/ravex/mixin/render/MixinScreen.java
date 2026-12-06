@@ -26,9 +26,22 @@ public class MixinScreen {
 
     @Inject(method = "renderPanorama", at = @At("HEAD"), cancellable = true)
     private void onRenderPanorama(GuiGraphics guiGraphics, float partialTick, CallbackInfo ci) {
-        if (!ravex$menuBackgroundActive()) return;
-        ci.cancel();
-        ravex.utility.render.MenuBackgroundUtility.render(guiGraphics);
+        if (ravex$menuBackgroundActive()) {
+            ci.cancel();
+            ravex.utility.render.MenuBackgroundUtility.render(guiGraphics);
+            if ((Object) this instanceof net.minecraft.client.gui.screens.TitleScreen && Modules.enabled(MainMenu.class)) {
+                ravex.utility.render.KawaseBlur.requestMenuBackdropCapture(guiGraphics);
+            }
+        }
+    }
+
+    @Inject(method = "renderPanorama", at = @At("RETURN"))
+    private void onRenderPanoramaReturn(GuiGraphics guiGraphics, float partialTick, CallbackInfo ci) {
+        if (!ravex$menuBackgroundActive()
+                && (Object) this instanceof net.minecraft.client.gui.screens.TitleScreen
+                && Modules.enabled(MainMenu.class)) {
+            ravex.utility.render.KawaseBlur.requestMenuBackdropCapture(guiGraphics);
+        }
     }
 
     @Inject(method = "renderBlurredBackground", at = @At("HEAD"), cancellable = true)
@@ -52,6 +65,84 @@ public class MixinScreen {
             if ((Object)this instanceof net.minecraft.client.gui.screens.inventory.AbstractContainerScreen) {
                 ci.cancel();
             }
+        }
+    }
+
+    @org.spongepowered.asm.mixin.Unique
+    private boolean ravex$recipeBtnPushed = false;
+
+    @Inject(
+        method = "render",
+        at = @At(
+            value = "INVOKE",
+            target = "Lnet/minecraft/client/gui/components/Renderable;render(Lnet/minecraft/client/gui/GuiGraphics;IIF)V",
+            shift = At.Shift.BEFORE
+        )
+    )
+    private void ravex$beforeRenderWidget(GuiGraphics guiGraphics, int mouseX, int mouseY, float partialTick, CallbackInfo ci) {
+        ravex$recipeBtnPushed = false;
+        if (!((Object) this instanceof net.minecraft.client.gui.screens.inventory.AbstractRecipeBookScreen<?> screen)) return;
+        if (!ravex.modules.render.Animations.smoothInvEnabled()) return;
+
+        long now = System.nanoTime();
+        float scale = 1.0f;
+        float slideY = 0.0f;
+        if (ravex.modules.render.Animations.invAnimClosing) {
+            float t = (now - ravex.modules.render.Animations.invAnimCloseNs) / 145_000_000f;
+            float cl = Math.max(0f, Math.min(1f, t));
+            float ease = cl * cl;
+            scale = Math.max(0.01f, 1.0f - ease);
+            slideY = ease * 6.0f;
+        } else if (ravex.modules.render.Animations.invAnimOpenNs != 0L) {
+            float elapsedMs = (now - ravex.modules.render.Animations.invAnimOpenNs) / 1_000_000f;
+            float delayMs = 55f;
+            float durMs = 210f;
+            if (elapsedMs >= delayMs + durMs) return;
+            float rawT = Math.max(0f, Math.min(1f, (elapsedMs - delayMs) / durMs));
+            if (rawT <= 0.01f) {
+                scale = 0.001f;
+            } else {
+                float c1 = 1.65f;
+                float c3 = c1 + 1.0f;
+                float u = rawT - 1.0f;
+                scale = Math.max(0.01f, 1.0f + c3 * u * u * u + c1 * u * u);
+            }
+            float easeOut = 1.0f - (1.0f - rawT) * (1.0f - rawT) * (1.0f - rawT);
+            slideY = (1.0f - easeOut) * 6.0f;
+        } else {
+            return;
+        }
+
+        // Find the green recipe book ImageButton center if present
+        float cx = screen.width * 0.5f;
+        float cy = screen.height * 0.5f;
+        for (var child : screen.children()) {
+            if (child instanceof net.minecraft.client.gui.components.ImageButton btn) {
+                cx = btn.getX() + btn.getWidth() * 0.5f;
+                cy = btn.getY() + btn.getHeight() * 0.5f;
+                break;
+            }
+        }
+        var pose = guiGraphics.pose();
+        pose.pushMatrix();
+        pose.translate(cx, cy + slideY);
+        pose.scale(scale, scale);
+        pose.translate(-cx, -cy);
+        ravex$recipeBtnPushed = true;
+    }
+
+    @Inject(
+        method = "render",
+        at = @At(
+            value = "INVOKE",
+            target = "Lnet/minecraft/client/gui/components/Renderable;render(Lnet/minecraft/client/gui/GuiGraphics;IIF)V",
+            shift = At.Shift.AFTER
+        )
+    )
+    private void ravex$afterRenderWidget(GuiGraphics guiGraphics, int mouseX, int mouseY, float partialTick, CallbackInfo ci) {
+        if (ravex$recipeBtnPushed) {
+            guiGraphics.pose().popMatrix();
+            ravex$recipeBtnPushed = false;
         }
     }
 

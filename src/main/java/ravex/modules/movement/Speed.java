@@ -32,6 +32,10 @@ public class Speed {
     public boolean strafeStrictTimer = true;
     @Parameter(name = "VerusSpeed", min = 0.1, max = 0.5, step = 0.01, visible = "mode=Verus")
     public double verusSpeed = 0.28;
+    @Parameter(name = "InWater")
+    public boolean inWater = false;
+    @Parameter(name = "WaterSpeed", min = 0.2, max = 3.0, step = 0.05, visible = "inWater")
+    public double waterSpeed = 1.0;
 
     public void onTick() {
         var mc = MinecraftWrapper.getWrapper();

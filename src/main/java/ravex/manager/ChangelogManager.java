@@ -256,11 +256,16 @@ private static String versionFrom(JsonObject release) {
         if (raw == null) return out;
         String line = raw.strip();
         if (line.isEmpty()) return out;
+        if (line.startsWith("![") && line.endsWith(")")) return out;
+        if (line.equals("---")) return out;
 
         BlockType type = BlockType.TEXT;
         String content = line;
 
-        if (line.startsWith("### ")) {
+        if (line.startsWith("#### ")) {
+            type = BlockType.HEADING;
+            content = line.substring(5).strip();
+        } else if (line.startsWith("### ")) {
             type = BlockType.HEADING;
             content = line.substring(4).strip();
         } else if (line.startsWith("## ")) {

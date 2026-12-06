@@ -47,6 +47,7 @@ public class AutoReGearScreen extends Screen {
     private Tab tab = Tab.ITEMS;
 
     private String searchQuery = "";
+    private final ravex.utility.render.TextInputState searchInput = new ravex.utility.render.TextInputState(64);
     private boolean searchFocused;
     private float scrollOffset;
     private float scrollAnim;
@@ -62,7 +63,7 @@ public class AutoReGearScreen extends Screen {
     private final Set<Identifier> selectedIds = new HashSet<>();
 
     private String editingKey = null;
-    private String editingText = "";
+    private final ravex.utility.render.TextInputState countInput = new ravex.utility.render.TextInputState(3, Character::isDigit);
 
     public AutoReGearScreen(Screen parent) {
         super(Component.literal(LanguageUtility.t("arg_subtitle")));
@@ -80,13 +81,14 @@ public class AutoReGearScreen extends Screen {
     private void saveEditing() {
         if (editingKey == null) return;
         try {
-            int count = editingText.isEmpty() ? 1 : Integer.parseInt(editingText);
+            String raw = countInput.getText().trim();
+            int count = raw.isEmpty() ? 1 : Integer.parseInt(raw);
             count = Math.max(1, Math.min(256, count));
             AutoReGearData.INSTANCE.setTargetCount(editingKey, count);
         } catch (NumberFormatException ignored) {
         }
         editingKey = null;
-        editingText = "";
+        countInput.clear();
     }
 
     private void close() {
@@ -178,8 +180,9 @@ public class AutoReGearScreen extends Screen {
         Render2DUtility.drawRound(g, sx, sy2, sw, sh, 4, searchFocused ? 0xFF141418 : (sHov ? 0xFF121216 : 0xFF0C0C10));
         Render2DUtility.drawRoundBorder(g, sx, sy2, sw, sh, 4, 1,
             searchFocused ? ColorUtility.withAlpha(ac, (int) (255 * alpha)) : ColorUtility.withAlpha(0xFF222222, alpha255));
-        String st = searchQuery.isEmpty() && !searchFocused ? "\u00A78Search..." : searchQuery + (searchFocused ? "\u00A78|" : "");
-        FontRenderUtility.drawString(g, st, sx + 6, sy2 + 3, ColorUtility.withAlpha(0xFF909090, alpha255), true);
+        searchInput.render(g, sx + 6, sy2 + 3, sw - 12, sy2, sh,
+            ColorUtility.withAlpha(0xFFE0E0F0, alpha255), ac, searchFocused,
+            "Search...", ColorUtility.withAlpha(0xFF606070, alpha255), true);
 
         int gx = px + 10, gy = cy + 24, gw = pw - 20, gh = ch - 28;
         int cols = Math.max(4, (gw + 2) / 28);
@@ -289,7 +292,20 @@ public class AutoReGearScreen extends Screen {
             }
         }
 
+        if (searchInput.isDragging() || searchInput.containsLastBox(amx, amy)
+                || (editingKey != null && (countInput.isDragging() || countInput.containsLastBox(amx, amy)))) {
+            ravex.utility.misc.CursorUtility.setIbeam();
+        } else {
+            ravex.utility.misc.CursorUtility.reset();
+        }
+
         super.render(g, mx, my, pt);
+    }
+
+    @Override
+    public void removed() {
+        ravex.utility.misc.CursorUtility.reset();
+        super.removed();
     }
 
     private void renderIcon(GuiGraphics g, Entry e, int x, int y) {
@@ -331,17 +347,16 @@ public class AutoReGearScreen extends Screen {
                 renderIcon(g, e, tx + 6, ty + 6);
 
                 if (sel) {
-                    String badge;
                     if (editingKey != null && editingKey.equals(e.id.toString())) {
-                        badge = editingText + (System.currentTimeMillis() % 1000 < 500 ? "|" : "");
+                        countInput.renderRightAligned(g, tx + cell - 2, tx + 2, ty + cell - 9, 0xFFFFE680, ac, true);
                     } else {
-                        badge = String.valueOf(AutoReGearData.INSTANCE.getTargetCount(e.id.toString()));
+                        String badge = String.valueOf(AutoReGearData.INSTANCE.getTargetCount(e.id.toString()));
+                        int bwid = FontRenderUtility.getStringWidth(badge);
+                        int bxx = tx + cell - bwid - 2;
+                        int byy = ty + cell - 9;
+                        g.fill(bxx - 1, byy - 1, tx + cell - 1, ty + cell - 1, 0x99000000);
+                        FontRenderUtility.drawString(g, badge, bxx, byy, 0xFFFFE680, false);
                     }
-                    int bwid = FontRenderUtility.getStringWidth(badge);
-                    int bxx = tx + cell - bwid - 2;
-                    int byy = ty + cell - 9;
-                    g.fill(bxx - 1, byy - 1, tx + cell - 1, ty + cell - 1, 0x99000000);
-                    FontRenderUtility.drawString(g, badge, bxx, byy, 0xFFFFE680, false);
                     Render2DUtility.drawRoundBorder(g, tx, ty, cell, cell, 6, 1, ColorUtility.withAlpha(ac, 200));
                 }
             }
@@ -368,9 +383,11 @@ public class AutoReGearScreen extends Screen {
 
         if (amx >= sx && amx <= sx + sw && amy >= sy2 && amy <= sy2 + sh) {
             searchFocused = true;
+            searchInput.handleMouseClicked(amx, event.button());
             return true;
         }
         searchFocused = false;
+        searchInput.stopDragging();
         if (editingKey != null) saveEditing();
 
         for (int ti = 0; ti < 2; ti++) {
@@ -417,7 +434,7 @@ public class AutoReGearScreen extends Screen {
                     int step = maxStack == 1 ? 1 : maxStack == 16 ? 4 : 8;
                     if (event.button() == GLFW.GLFW_MOUSE_BUTTON_MIDDLE) {
                         editingKey = key;
-                        editingText = String.valueOf(count);
+                        countInput.setTextAndSelectAll(String.valueOf(count));
                     } else if (event.button() == GLFW.GLFW_MOUSE_BUTTON_LEFT) {
                         AutoReGearData.INSTANCE.setTargetCount(key, Math.min(256, count + step));
                     } else if (event.button() == GLFW.GLFW_MOUSE_BUTTON_RIGHT) {
@@ -445,52 +462,67 @@ public class AutoReGearScreen extends Screen {
     }
 
     @Override
+    public boolean mouseDragged(MouseButtonEvent event, double dragX, double dragY) {
+        if (searchFocused) {
+            float scale = 0.85f + 0.15f * Math.min(1f, (System.currentTimeMillis() - openTime) / 150f);
+            double amx = (event.x() - width / 2f) / scale + width / 2f;
+            if (searchInput.handleMouseDragged(amx, event.button())) return true;
+        }
+        return super.mouseDragged(event, dragX, dragY);
+    }
+
+    @Override
+    public boolean mouseReleased(MouseButtonEvent event) {
+        searchInput.stopDragging();
+        return super.mouseReleased(event);
+    }
+
+    @Override
     public boolean keyPressed(KeyEvent event) {
         int key = event.key();
         if (editingKey != null) {
-            if (key == GLFW.GLFW_KEY_BACKSPACE) {
-                if (!editingText.isEmpty()) editingText = editingText.substring(0, editingText.length() - 1);
-                return true;
-            }
-            if (key == GLFW.GLFW_KEY_ENTER) {
+            if (key == GLFW.GLFW_KEY_ENTER || key == GLFW.GLFW_KEY_KP_ENTER) {
                 saveEditing();
                 return true;
             }
             if (key == GLFW.GLFW_KEY_ESCAPE) {
                 editingKey = null;
-                editingText = "";
+                countInput.clear();
                 return true;
             }
+            countInput.handleKeyPressed(key);
+            return true;
         }
         if (key == GLFW.GLFW_KEY_ESCAPE) { close(); return true; }
         if (searchFocused) {
-            if (key == GLFW.GLFW_KEY_BACKSPACE && !searchQuery.isEmpty()) {
-                searchQuery = searchQuery.substring(0, searchQuery.length() - 1);
+            if (key == GLFW.GLFW_KEY_ENTER || key == GLFW.GLFW_KEY_KP_ENTER) {
+                searchFocused = false;
+                searchInput.stopDragging();
+                return true;
+            }
+            if (searchInput.handleKeyPressed(key)) {
+                searchQuery = searchInput.getText();
                 scrollOffset = 0;
                 refilter();
                 return true;
             }
-            if (key == GLFW.GLFW_KEY_ENTER || key == GLFW.GLFW_KEY_ESCAPE) {
-                searchFocused = false;
-                return true;
-            }
+            return true;
         }
         return super.keyPressed(event);
     }
 
     @Override
     public boolean charTyped(CharacterEvent event) {
-        int codepoint = event.codepoint();
         if (editingKey != null) {
-            if (Character.isDigit((char) codepoint) && editingText.length() < 3) {
-                editingText += (char) codepoint;
-            }
+            countInput.handleCharTyped(event.codepointAsString());
             return true;
         }
-        if (searchFocused && codepoint >= 32 && codepoint < 127) {
-            searchQuery += (char) codepoint;
-            scrollOffset = 0;
-            refilter();
+        if (searchFocused) {
+            if (searchInput.handleCharTyped(event.codepointAsString())) {
+                searchQuery = searchInput.getText();
+                scrollOffset = 0;
+                refilter();
+            }
             return true;
         }
         return super.charTyped(event);

@@ -2,13 +2,84 @@
 
 #ifdef _WIN32
 #define WIN32_LEAN_AND_MEAN
+#define NOMINMAX
 #include <windows.h>
 #include <winuser.h>
 #include <winhttp.h>
+#include <shobjidl.h>
+#include <shlobj.h>
+#include <knownfolders.h>
+#include <tlhelp32.h>
+#include <algorithm>
+#include <cctype>
+#include <cstring>
+#include <cwctype>
 #include <string>
 #include <vector>
 
 namespace ravex {
+
+static std::wstring utf8ToWide(const std::string& s) {
+    if (s.empty()) return {};
+    int len = MultiByteToWideChar(CP_UTF8, 0, s.data(), (int)s.size(), nullptr, 0);
+    if (len <= 0) return {};
+    std::wstring out(len, L'\0');
+    MultiByteToWideChar(CP_UTF8, 0, s.data(), (int)s.size(), out.data(), len);
+    return out;
+}
+
+static std::string wideToUtf8(const wchar_t* ws) {
+    if (!ws || !*ws) return {};
+    int len = WideCharToMultiByte(CP_UTF8, 0, ws, -1, nullptr, 0, nullptr, nullptr);
+    if (len <= 1) return {};
+    std::string out(len - 1, '\0');
+    WideCharToMultiByte(CP_UTF8, 0, ws, -1, out.data(), len, nullptr, nullptr);
+    return out;
+}
+
+static std::wstring toLowerWide(std::wstring s) {
+    for (wchar_t& c : s) c = (wchar_t)std::towlower(c);
+    return s;
+}
+
+static std::string getProcessFullPathUtf8(HWND hwnd) {
+    DWORD pid = 0;
+    GetWindowThreadProcessId(hwnd, &pid);
+    if (!pid) return {};
+    HANDLE proc = OpenProcess(PROCESS_QUERY_LIMITED_INFORMATION, FALSE, pid);
+    if (!proc) return {};
+    wchar_t path[1024];
+    DWORD size = 1024;
+    std::string out;
+    if (QueryFullProcessImageNameW(proc, 0, path, &size)) {
+        out = wideToUtf8(path);
+    }
+    CloseHandle(proc);
+    return out;
+}
+
+static std::string prettyAppNameFromExe(const std::string& exe) {
+    if (exe == "msedge.exe") return "Edge";
+    if (exe == "chrome.exe") return "Chrome";
+    if (exe == "firefox.exe") return "Firefox";
+    if (exe == "brave.exe") return "Brave";
+    if (exe == "opera.exe") return "Opera";
+    if (exe == "vivaldi.exe") return "Vivaldi";
+    if (exe == "spotify.exe") return "Spotify";
+    if (exe == "vlc.exe") return "VLC";
+    if (exe == "aimp.exe") return "AIMP";
+    if (exe == "musicbee.exe") return "MusicBee";
+    if (exe == "foobar2000.exe") return "foobar2000";
+    if (exe == "winamp.exe") return "Winamp";
+    std::string stem = exe;
+    if (stem.size() > 4 && stem.compare(stem.size() - 4, 4, ".exe") == 0) {
+        stem.erase(stem.size() - 4);
+    }
+    if (!stem.empty()) {
+        stem[0] = (char)std::toupper((unsigned char)stem[0]);
+    }
+    return stem;
+}
 
 static std::string getWindowTitle(HWND hwnd) {
     int len = GetWindowTextLengthW(hwnd);
@@ -135,12 +206,15 @@ MediaInfo queryNowPlaying() {
     while ((hwnd = FindWindowExA(nullptr, hwnd, "Chrome_WidgetWin_0", nullptr)) != nullptr) {
         if (IsWindowVisible(hwnd)) {
             std::string title = getWindowTitle(hwnd);
+            std::string exe = getProcessExe(hwnd);
             if (!title.empty() && title != "Spotify" && title != "Spotify Free" && title != "Spotify Premium" &&
-                isAllowedMediaSource(getProcessExe(hwnd), title)) {
+                isAllowedMediaSource(exe, title)) {
                 std::string clean = stripBrowserSuffix(title);
                 if (clean.empty() || isBareServiceName(clean)) continue;
                 splitBrowserTitle(title, info.artist, info.title);
                 if (info.title.empty()) continue;
+                info.appName = prettyAppNameFromExe(exe);
+                info.appId = getProcessFullPathUtf8(hwnd);
                 info.status = "Playing";
                 info.valid = true;
                 return info;
@@ -158,7 +232,10 @@ MediaInfo queryNowPlaying() {
     for (int i = 0; targets[i]; i++) {
         HWND h = FindWindowA(nullptr, targets[i]);
         if (h && IsWindowVisible(h)) {
+            std::string exe = getProcessExe(h);
             info.title = getWindowTitle(h);
+            info.appName = prettyAppNameFromExe(exe);
+            info.appId = getProcessFullPathUtf8(h);
             info.status = "Paused";
             info.valid = true;
             return info;
@@ -173,6 +250,9 @@ MediaInfo queryNowPlaying() {
             if (!clean.empty() && !isBareServiceName(clean) && hasMediaSuffix(clean)) {
                 splitBrowserTitle(t, info.artist, info.title);
                 if (info.title.empty()) continue;
+                std::string exe = getProcessExe(browserHwnd);
+                info.appName = prettyAppNameFromExe(exe);
+                info.appId = getProcessFullPathUtf8(browserHwnd);
                 info.status = "Playing";
                 info.valid = true;
                 return info;
@@ -207,6 +287,454 @@ std::vector<uint8_t> downloadArt(const std::string& url) {
     }
     WinHttpCloseHandle(req); WinHttpCloseHandle(conn); WinHttpCloseHandle(sess);
     return result;
+}
+
+struct ScopedComInit {
+    bool shouldUninit = false;
+    ScopedComInit() {
+        HRESULT hr = CoInitializeEx(nullptr, COINIT_APARTMENTTHREADED | COINIT_DISABLE_OLE1DDE);
+        if (SUCCEEDED(hr)) {
+            shouldUninit = true;
+        }
+    }
+    ~ScopedComInit() {
+        if (shouldUninit) {
+            CoUninitialize();
+        }
+    }
+};
+
+static std::vector<uint8_t> packRgba(int w, int h, const std::vector<uint8_t>& rgba) {
+    if (w <= 0 || h <= 0 || rgba.size() != (size_t)w * (size_t)h * 4u) return {};
+    std::vector<uint8_t> out(8 + rgba.size());
+    uint32_t uw = (uint32_t)w;
+    uint32_t uh = (uint32_t)h;
+    std::memcpy(out.data(), &uw, 4);
+    std::memcpy(out.data() + 4, &uh, 4);
+    std::memcpy(out.data() + 8, rgba.data(), rgba.size());
+    return out;
+}
+
+static std::vector<uint8_t> hbitmapToRgba(HBITMAP hBmp) {
+    if (!hBmp) return {};
+    BITMAP bm{};
+    if (!GetObjectW(hBmp, sizeof(bm), &bm)) return {};
+    int w = bm.bmWidth;
+    int h = bm.bmHeight < 0 ? -bm.bmHeight : bm.bmHeight;
+    if (w <= 0 || h <= 0 || w > 512 || h > 512) return {};
+
+    BITMAPINFO bmi{};
+    bmi.bmiHeader.biSize = sizeof(BITMAPINFOHEADER);
+    bmi.bmiHeader.biWidth = w;
+    bmi.bmiHeader.biHeight = -h;
+    bmi.bmiHeader.biPlanes = 1;
+    bmi.bmiHeader.biBitCount = 32;
+    bmi.bmiHeader.biCompression = BI_RGB;
+
+    std::vector<uint8_t> bgra((size_t)w * (size_t)h * 4u, 0);
+    HDC hdc = GetDC(nullptr);
+    if (!hdc) return {};
+    int rows = GetDIBits(hdc, hBmp, 0, (UINT)h, bgra.data(), &bmi, DIB_RGB_COLORS);
+    ReleaseDC(nullptr, hdc);
+    if (rows == 0) return {};
+
+    bool anyAlpha = false;
+    bool anyColor = false;
+    bool premul = true;
+    const size_t pxCount = (size_t)w * (size_t)h;
+    for (size_t i = 0; i < pxCount; i++) {
+        uint8_t b = bgra[i * 4 + 0];
+        uint8_t g = bgra[i * 4 + 1];
+        uint8_t r = bgra[i * 4 + 2];
+        uint8_t a = bgra[i * 4 + 3];
+        if (a > 0) anyAlpha = true;
+        if (r > 0 || g > 0 || b > 0) anyColor = true;
+        if (r > a || g > a || b > a) premul = false;
+    }
+    if (!anyAlpha && !anyColor) return {};
+
+    std::vector<uint8_t> rgba(pxCount * 4u);
+    for (size_t i = 0; i < pxCount; i++) {
+        uint8_t b = bgra[i * 4 + 0];
+        uint8_t g = bgra[i * 4 + 1];
+        uint8_t r = bgra[i * 4 + 2];
+        uint8_t a = anyAlpha ? bgra[i * 4 + 3] : 255;
+        if (anyAlpha && premul && a > 0 && a < 255) {
+            r = (uint8_t)std::min(255, ((int)r * 255 + (int)a / 2) / (int)a);
+            g = (uint8_t)std::min(255, ((int)g * 255 + (int)a / 2) / (int)a);
+            b = (uint8_t)std::min(255, ((int)b * 255 + (int)a / 2) / (int)a);
+        }
+        rgba[i * 4 + 0] = r;
+        rgba[i * 4 + 1] = g;
+        rgba[i * 4 + 2] = b;
+        rgba[i * 4 + 3] = a;
+    }
+    return packRgba(w, h, rgba);
+}
+
+static std::vector<uint8_t> hiconToRgba(HICON hIcon, int size) {
+    if (!hIcon || size <= 0 || size > 256) return {};
+    HDC screenDc = GetDC(nullptr);
+    if (!screenDc) return {};
+    HDC memDc = CreateCompatibleDC(screenDc);
+    if (!memDc) {
+        ReleaseDC(nullptr, screenDc);
+        return {};
+    }
+
+    BITMAPINFO bmi{};
+    bmi.bmiHeader.biSize = sizeof(BITMAPINFOHEADER);
+    bmi.bmiHeader.biWidth = size;
+    bmi.bmiHeader.biHeight = -size;
+    bmi.bmiHeader.biPlanes = 1;
+    bmi.bmiHeader.biBitCount = 32;
+    bmi.bmiHeader.biCompression = BI_RGB;
+
+    void* bitsBlack = nullptr;
+    HBITMAP bmpBlack = CreateDIBSection(memDc, &bmi, DIB_RGB_COLORS, &bitsBlack, nullptr, 0);
+    if (!bmpBlack || !bitsBlack) {
+        if (bmpBlack) DeleteObject(bmpBlack);
+        DeleteDC(memDc);
+        ReleaseDC(nullptr, screenDc);
+        return {};
+    }
+
+    const size_t pxCount = (size_t)size * (size_t)size;
+    std::memset(bitsBlack, 0, pxCount * 4u);
+    HGDIOBJ oldObj = SelectObject(memDc, bmpBlack);
+    DrawIconEx(memDc, 0, 0, hIcon, size, size, 0, nullptr, DI_NORMAL);
+    GdiFlush();
+
+    const uint8_t* pB = static_cast<const uint8_t*>(bitsBlack);
+    bool anyAlpha = false;
+    bool anyColor = false;
+    bool premul = true;
+    for (size_t i = 0; i < pxCount; i++) {
+        uint8_t b = pB[i * 4 + 0];
+        uint8_t g = pB[i * 4 + 1];
+        uint8_t r = pB[i * 4 + 2];
+        uint8_t a = pB[i * 4 + 3];
+        if (a > 0) anyAlpha = true;
+        if (r > 0 || g > 0 || b > 0) anyColor = true;
+        if (r > a || g > a || b > a) premul = false;
+    }
+
+    std::vector<uint8_t> result;
+    if (anyAlpha) {
+        std::vector<uint8_t> rgba(pxCount * 4u);
+        for (size_t i = 0; i < pxCount; i++) {
+            uint8_t b = pB[i * 4 + 0];
+            uint8_t g = pB[i * 4 + 1];
+            uint8_t r = pB[i * 4 + 2];
+            uint8_t a = pB[i * 4 + 3];
+            if (premul && a > 0 && a < 255) {
+                r = (uint8_t)std::min(255, ((int)r * 255 + (int)a / 2) / (int)a);
+                g = (uint8_t)std::min(255, ((int)g * 255 + (int)a / 2) / (int)a);
+                b = (uint8_t)std::min(255, ((int)b * 255 + (int)a / 2) / (int)a);
+            }
+            rgba[i * 4 + 0] = r;
+            rgba[i * 4 + 1] = g;
+            rgba[i * 4 + 2] = b;
+            rgba[i * 4 + 3] = a;
+        }
+        result = packRgba(size, size, rgba);
+    } else if (anyColor) {
+        // Legacy masked icon with alpha=0: render on white to recover exact alpha mask
+        void* bitsWhite = nullptr;
+        HBITMAP bmpWhite = CreateDIBSection(memDc, &bmi, DIB_RGB_COLORS, &bitsWhite, nullptr, 0);
+        if (bmpWhite && bitsWhite) {
+            std::memset(bitsWhite, 0xFF, pxCount * 4u);
+            SelectObject(memDc, bmpWhite);
+            DrawIconEx(memDc, 0, 0, hIcon, size, size, 0, nullptr, DI_NORMAL);
+            GdiFlush();
+            const uint8_t* pW = static_cast<const uint8_t*>(bitsWhite);
+            std::vector<uint8_t> rgba(pxCount * 4u);
+            for (size_t i = 0; i < pxCount; i++) {
+                int ar = 255 - std::max(0, (int)pW[i * 4 + 2] - (int)pB[i * 4 + 2]);
+                int ag = 255 - std::max(0, (int)pW[i * 4 + 1] - (int)pB[i * 4 + 1]);
+                int ab = 255 - std::max(0, (int)pW[i * 4 + 0] - (int)pB[i * 4 + 0]);
+                int a = std::max({0, std::min(255, (ar + ag + ab) / 3)});
+                uint8_t r = pB[i * 4 + 2];
+                uint8_t g = pB[i * 4 + 1];
+                uint8_t b = pB[i * 4 + 0];
+                if (a > 0 && a < 255) {
+                    r = (uint8_t)std::min(255, ((int)r * 255 + a / 2) / a);
+                    g = (uint8_t)std::min(255, ((int)g * 255 + a / 2) / a);
+                    b = (uint8_t)std::min(255, ((int)b * 255 + a / 2) / a);
+                }
+                rgba[i * 4 + 0] = r;
+                rgba[i * 4 + 1] = g;
+                rgba[i * 4 + 2] = b;
+                rgba[i * 4 + 3] = (uint8_t)a;
+            }
+            result = packRgba(size, size, rgba);
+            SelectObject(memDc, oldObj);
+            DeleteObject(bmpWhite);
+        }
+    }
+
+    SelectObject(memDc, oldObj);
+    DeleteObject(bmpBlack);
+    DeleteDC(memDc);
+    ReleaseDC(nullptr, screenDc);
+    return result;
+}
+
+static std::vector<uint8_t> extractFromFactory(IShellItemImageFactory* factory, int size) {
+    if (!factory) return {};
+    SIZE sz{ size, size };
+    HBITMAP hBmp = nullptr;
+    HRESULT hr = factory->GetImage(sz, SIIGBF_ICONONLY | SIIGBF_BIGGERSIZEOK, &hBmp);
+    if (FAILED(hr) || !hBmp) {
+        hBmp = nullptr;
+        hr = factory->GetImage(sz, SIIGBF_BIGGERSIZEOK, &hBmp);
+    }
+    if (FAILED(hr) || !hBmp) return {};
+    auto out = hbitmapToRgba(hBmp);
+    DeleteObject(hBmp);
+    return out;
+}
+
+static std::vector<uint8_t> tryAppsFolderIcon(const std::wstring& aumid, int size) {
+    if (aumid.empty()) return {};
+    IShellItemImageFactory* factory = nullptr;
+    HRESULT hr = SHCreateItemInKnownFolder(FOLDERID_AppsFolder, 0, aumid.c_str(), IID_PPV_ARGS(&factory));
+    if (FAILED(hr) || !factory) return {};
+    auto out = extractFromFactory(factory, size);
+    factory->Release();
+    return out;
+}
+
+static std::vector<uint8_t> tryFilePathIcon(const std::wstring& path, int size) {
+    if (path.empty()) return {};
+    DWORD attrs = GetFileAttributesW(path.c_str());
+    if (attrs == INVALID_FILE_ATTRIBUTES || (attrs & FILE_ATTRIBUTE_DIRECTORY)) return {};
+
+    IShellItemImageFactory* factory = nullptr;
+    HRESULT hr = SHCreateItemFromParsingName(path.c_str(), nullptr, IID_PPV_ARGS(&factory));
+    if (SUCCEEDED(hr) && factory) {
+        auto out = extractFromFactory(factory, size);
+        factory->Release();
+        if (!out.empty()) return out;
+    }
+
+    HICON hIcon = nullptr;
+    UINT iconId = 0;
+    if (PrivateExtractIconsW(path.c_str(), 0, size, size, &hIcon, &iconId, 1, LR_DEFAULTCOLOR) > 0 && hIcon) {
+        auto out = hiconToRgba(hIcon, size);
+        DestroyIcon(hIcon);
+        if (!out.empty()) return out;
+    }
+    return {};
+}
+
+static std::wstring findRunningProcessExe(const std::wstring& needleLower) {
+    if (needleLower.empty()) return {};
+    std::wstring targetExe = needleLower;
+    if (targetExe.size() < 4 || targetExe.compare(targetExe.size() - 4, 4, L".exe") != 0) {
+        targetExe += L".exe";
+    }
+    std::wstring targetStem = targetExe.substr(0, targetExe.size() - 4);
+
+    HANDLE snap = CreateToolhelp32Snapshot(TH32CS_SNAPPROCESS, 0);
+    if (snap == INVALID_HANDLE_VALUE) return {};
+
+    PROCESSENTRY32W pe{};
+    pe.dwSize = sizeof(pe);
+    std::wstring fallbackPath;
+
+    if (Process32FirstW(snap, &pe)) {
+        do {
+            std::wstring exeLower = toLowerWide(pe.szExeFile);
+            bool exact = (exeLower == targetExe);
+            bool partial = (!exact && targetStem.size() >= 4 && exeLower.find(targetStem) != std::wstring::npos);
+            if (!exact && !partial) continue;
+
+            HANDLE proc = OpenProcess(PROCESS_QUERY_LIMITED_INFORMATION, FALSE, pe.th32ProcessID);
+            if (!proc) continue;
+            wchar_t pathBuf[1024];
+            DWORD sz = 1024;
+            if (QueryFullProcessImageNameW(proc, 0, pathBuf, &sz) && sz > 0) {
+                std::wstring full(pathBuf, sz);
+                CloseHandle(proc);
+                if (exact) {
+                    CloseHandle(snap);
+                    return full;
+                }
+                if (fallbackPath.empty()) fallbackPath = full;
+            } else {
+                CloseHandle(proc);
+            }
+        } while (Process32NextW(snap, &pe));
+    }
+    CloseHandle(snap);
+    return fallbackPath;
+}
+
+static std::wstring findAppPathInRegistry(const std::wstring& stemLower) {
+    if (stemLower.empty()) return {};
+    std::wstring exeName = stemLower;
+    if (exeName.size() < 4 || exeName.compare(exeName.size() - 4, 4, L".exe") != 0) {
+        exeName += L".exe";
+    }
+    std::wstring subKey = L"SOFTWARE\\Microsoft\\Windows\\CurrentVersion\\App Paths\\" + exeName;
+    HKEY roots[] = { HKEY_CURRENT_USER, HKEY_LOCAL_MACHINE };
+    for (HKEY root : roots) {
+        HKEY hKey = nullptr;
+        if (RegOpenKeyExW(root, subKey.c_str(), 0, KEY_READ, &hKey) == ERROR_SUCCESS) {
+            wchar_t buf[1024];
+            DWORD bufSize = sizeof(buf);
+            DWORD type = 0;
+            if (RegQueryValueExW(hKey, nullptr, nullptr, &type, reinterpret_cast<LPBYTE>(buf), &bufSize) == ERROR_SUCCESS
+                && (type == REG_SZ || type == REG_EXPAND_SZ)) {
+                RegCloseKey(hKey);
+                std::wstring val(buf);
+                if (val.size() >= 2 && val.front() == L'"' && val.back() == L'"') {
+                    val = val.substr(1, val.size() - 2);
+                }
+                if (type == REG_EXPAND_SZ) {
+                    wchar_t expanded[1024];
+                    if (ExpandEnvironmentStringsW(val.c_str(), expanded, 1024) > 0) {
+                        val = expanded;
+                    }
+                }
+                if (!val.empty() && GetFileAttributesW(val.c_str()) != INVALID_FILE_ATTRIBUTES) {
+                    return val;
+                }
+            } else {
+                RegCloseKey(hKey);
+            }
+        }
+    }
+    return {};
+}
+
+static std::wstring stripExeSuffixW(const std::wstring& s) {
+    std::wstring lower = toLowerWide(s);
+    if (lower.size() > 4 && lower.compare(lower.size() - 4, 4, L".exe") == 0) {
+        return s.substr(0, s.size() - 4);
+    }
+    return s;
+}
+
+std::vector<uint8_t> extractAppIconRgba(const std::string& rawAppId, const std::string& appHint, int size) {
+    if (size <= 0) size = 64;
+    ScopedComInit com;
+
+    std::wstring rawW = utf8ToWide(rawAppId);
+    std::wstring hintW = utf8ToWide(appHint);
+
+    // 1. Direct file path (e.g. from native window query)
+    if (!rawW.empty() && (rawW.find(L'\\') != std::wstring::npos || rawW.find(L'/') != std::wstring::npos)) {
+        auto out = tryFilePathIcon(rawW, size);
+        if (!out.empty()) return out;
+    }
+
+    // 2. Shell AppsFolder lookup by exact AUMID (handles Edge, Chrome, Firefox, Spotify UWP, PWAs, Store apps)
+    if (!rawW.empty()) {
+        auto out = tryAppsFolderIcon(rawW, size);
+        if (!out.empty()) return out;
+
+        std::wstring rawStem = stripExeSuffixW(rawW);
+        if (rawStem != rawW) {
+            out = tryAppsFolderIcon(rawStem, size);
+            if (!out.empty()) return out;
+        }
+    }
+
+    // 3. Running process lookup for candidate exe stems
+    std::vector<std::wstring> candidates;
+    auto pushCand = [&](const std::wstring& c) {
+        std::wstring lc = toLowerWide(stripExeSuffixW(c));
+        if (lc.empty()) return;
+        for (const auto& e : candidates) {
+            if (e == lc) return;
+        }
+        candidates.push_back(lc);
+    };
+
+    if (!rawW.empty()) {
+        size_t bang = rawW.find(L'!');
+        if (bang != std::wstring::npos && bang + 1 < rawW.size()) {
+            pushCand(rawW.substr(bang + 1));
+        }
+        size_t slash = rawW.find_last_of(L"\\/");
+        pushCand(slash != std::wstring::npos ? rawW.substr(slash + 1) : rawW);
+    }
+    if (!hintW.empty()) {
+        pushCand(hintW);
+    }
+
+    std::wstring combinedLower = toLowerWide(rawW + L" " + hintW);
+    if (combinedLower.find(L"edge") != std::wstring::npos) pushCand(L"msedge");
+    if (combinedLower.find(L"chrome") != std::wstring::npos) pushCand(L"chrome");
+    if (combinedLower.find(L"firefox") != std::wstring::npos) pushCand(L"firefox");
+    if (combinedLower.find(L"spotify") != std::wstring::npos) pushCand(L"spotify");
+    if (combinedLower.find(L"yandex") != std::wstring::npos) {
+        pushCand(L"yandexmusic");
+        pushCand(L"browser");
+    }
+    if (combinedLower.find(L"brave") != std::wstring::npos) pushCand(L"brave");
+    if (combinedLower.find(L"opera") != std::wstring::npos) pushCand(L"opera");
+    if (combinedLower.find(L"vivaldi") != std::wstring::npos) pushCand(L"vivaldi");
+    if (combinedLower.find(L"vlc") != std::wstring::npos) pushCand(L"vlc");
+    if (combinedLower.find(L"aimp") != std::wstring::npos) pushCand(L"aimp");
+    if (combinedLower.find(L"foobar") != std::wstring::npos) pushCand(L"foobar2000");
+    if (combinedLower.find(L"musicbee") != std::wstring::npos) pushCand(L"musicbee");
+    if (combinedLower.find(L"telegram") != std::wstring::npos) pushCand(L"telegram");
+    if (combinedLower.find(L"ayugram") != std::wstring::npos) pushCand(L"ayugram");
+
+    for (const auto& stem : candidates) {
+        std::wstring procExe = findRunningProcessExe(stem);
+        if (!procExe.empty()) {
+            auto out = tryFilePathIcon(procExe, size);
+            if (!out.empty()) return out;
+        }
+    }
+
+    // 4. Registry App Paths lookup
+    for (const auto& stem : candidates) {
+        std::wstring regExe = findAppPathInRegistry(stem);
+        if (!regExe.empty()) {
+            auto out = tryFilePathIcon(regExe, size);
+            if (!out.empty()) return out;
+        }
+    }
+
+    // 5. Fallback AppsFolder check with hint
+    if (!hintW.empty() && hintW != rawW) {
+        auto out = tryAppsFolderIcon(hintW, size);
+        if (!out.empty()) return out;
+    }
+
+    return {};
+}
+
+std::string resolveAppDisplayName(const std::string& rawAppId) {
+    if (rawAppId.empty()) return {};
+    ScopedComInit com;
+    std::wstring rawW = utf8ToWide(rawAppId);
+    if (rawW.empty()) return {};
+
+    IShellItem* item = nullptr;
+    HRESULT hr = SHCreateItemInKnownFolder(FOLDERID_AppsFolder, 0, rawW.c_str(), IID_PPV_ARGS(&item));
+    if (FAILED(hr) || !item) {
+        std::wstring stem = stripExeSuffixW(rawW);
+        if (stem != rawW) {
+            hr = SHCreateItemInKnownFolder(FOLDERID_AppsFolder, 0, stem.c_str(), IID_PPV_ARGS(&item));
+        }
+    }
+    if (SUCCEEDED(hr) && item) {
+        PWSTR name = nullptr;
+        if (SUCCEEDED(item->GetDisplayName(SIGDN_NORMALDISPLAY, &name)) && name) {
+            std::string utf8 = wideToUtf8(name);
+            CoTaskMemFree(name);
+            item->Release();
+            return utf8;
+        }
+        item->Release();
+    }
+    return {};
 }
 
 }
@@ -449,6 +977,14 @@ std::vector<uint8_t> downloadArt(const std::string& url) {
     curl_easy_perform(curl);
     curl_easy_cleanup(curl);
     return result;
+}
+
+std::vector<uint8_t> extractAppIconRgba(const std::string&, const std::string&, int) {
+    return {};
+}
+
+std::string resolveAppDisplayName(const std::string&) {
+    return {};
 }
 
 }

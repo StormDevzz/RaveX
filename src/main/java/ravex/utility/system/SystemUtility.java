@@ -437,6 +437,14 @@ public class SystemUtility {
                 + "if ($null -ne $t) {\n"
                 + "$pos = [long]($t.Position.Ticks / 10);\n"
                 + "$len = [long]($t.EndTime.Ticks / 10);\n"
+                // browsers keep Position stale, LastUpdatedTime tells when it was sampled
+                + "try {\n"
+                + "$lu = $t.LastUpdatedTime;\n"
+                + "if ($lu.Year -gt 2000 -and $s.GetPlaybackInfo().PlaybackStatus -eq 'Playing') {\n"
+                + "$pos = $pos + [long](([DateTimeOffset]::Now - $lu).TotalMilliseconds * 1000);\n"
+                + "if ($pos -gt $len) { $pos = $len }\n"
+                + "}\n"
+                + "} catch { };\n"
                 + "}\n"
                 + "} catch { };\n"
                 + "$artPath = '';\n"
@@ -453,14 +461,19 @@ public class SystemUtility {
                 + "$artPath = 'file:///' + $tempFile.Replace('\\', '/');\n"
                 + "}\n"
                 + "} catch { };\n"
-                + "$app = $s.SourceAppUserModelId;\n"
-                + "if ($app) {\n"
-                + "$app = [System.IO.Path]::GetFileNameWithoutExtension($app);\n"
+                + "$rawApp = '';\n"
+                + "$app = '';\n"
+                + "try {\n"
+                + "$rawApp = [string]$s.SourceAppUserModelId;\n"
+                + "if ($rawApp) {\n"
+                + "$rawApp = $rawApp.Replace('|', '');\n"
+                + "$app = [System.IO.Path]::GetFileNameWithoutExtension($rawApp);\n"
                 + "if ($app.Length -gt 0) { $app = [char]::ToUpper($app[0]) + $app.Substring(1) }\n"
-                + "} else { $app = '' };\n"
+                + "}\n"
+                + "} catch { };\n"
                 + "$info = $s.GetPlaybackInfo();\n"
                 + "$status = if ($info.PlaybackStatus -eq 'Playing') { 'Playing' } else { 'Paused' };\n"
-                + "Write-Output ($status + '|' + $props.Title.Trim() + '|' + $props.Artist.Trim() + '|' + $artPath + '|' + $app + '|' + $pos + '|' + $len);\n"
+                + "Write-Output ($status + '|' + $props.Title.Trim() + '|' + $props.Artist.Trim() + '|' + $artPath + '|' + $app + '|' + $pos + '|' + $len + '|' + $rawApp);\n"
                 + "}\n"
                 + "} catch { }\n";
 
@@ -482,8 +495,9 @@ public class SystemUtility {
             String app = parts.length >= 5 ? parts[4].trim() : "";
             String pos = parts.length >= 6 ? parts[5].trim() : "0";
             String len = parts.length >= 7 ? parts[6].trim() : "0";
+            String rawApp = parts.length >= 8 ? parts[7].trim() : "";
             String status = "Playing".equalsIgnoreCase(parts[0].trim()) ? "Playing" : "Paused";
-            return status + "|" + title + "|" + artist + "|" + artUrl + "|" + app + "|" + pos + "|" + len;
+            return status + "|" + title + "|" + artist + "|" + artUrl + "|" + app + "|" + pos + "|" + len + "|" + rawApp;
         } catch (Throwable t) {
             return "";
         }
@@ -543,36 +557,36 @@ public class SystemUtility {
 
                 if (img.contains("spotify")) {
                     String result = parseSpotifyTitle(title);
-                    if (result != null) return result;
+                    if (result != null) return withAppInfo(result, "Spotify", "spotify.exe");
                 }
 
                 if (img.contains("vlc")) {
                     String t = title.replace(" - VLC media player", "").trim();
-                    return splitArtistTitle(t, "Playing");
+                    return withAppInfo(splitArtistTitle(t, "Playing"), "VLC", "vlc.exe");
                 }
 
                 if (img.contains("aimp")) {
                     String t = title.replace(" - AIMP", "").trim();
-                    return splitArtistTitle(t, "Playing");
+                    return withAppInfo(splitArtistTitle(t, "Playing"), "AIMP", "aimp.exe");
                 }
 
                 if (img.contains("musicbee")) {
                     String t = title.replace(" - MusicBee", "").trim();
-                    return splitArtistTitle(t, "Playing");
+                    return withAppInfo(splitArtistTitle(t, "Playing"), "MusicBee", "musicbee.exe");
                 }
 
                 if (img.contains("foobar2000")) {
                     String t = title.replace(" [foobar2000]", "").trim();
-                    return splitArtistTitle(t, "Playing");
+                    return withAppInfo(splitArtistTitle(t, "Playing"), "foobar2000", "foobar2000.exe");
                 }
 
                 if (img.contains("winamp")) {
                     String t = title.replace(" - Winamp", "").trim();
-                    return splitArtistTitle(t, "Playing");
+                    return withAppInfo(splitArtistTitle(t, "Playing"), "Winamp", "winamp.exe");
                 }
 
                 if (img.contains("jmetersofter") || img.contains("aimp")) {
-                    return splitArtistTitle(title, "Playing");
+                    return withAppInfo(splitArtistTitle(title, "Playing"), "AIMP", "aimp.exe");
                 }
 
                 if (isBrowserProcess(img)) {
@@ -581,7 +595,7 @@ public class SystemUtility {
                         String parsed = cleanBrowserTitle(title);
                         if (parsed != null && !parsed.isEmpty()) {
                             bestBrowserPriority = priority;
-                            bestBrowserCandidate = parsed;
+                            bestBrowserCandidate = withAppInfo(parsed, prettyProcessName(img), img);
                         }
                     }
                 }
@@ -598,6 +612,33 @@ public class SystemUtility {
         return img.contains("brave") || img.contains("chrome") || img.contains("msedge") ||
                img.contains("firefox") || img.contains("opera") || img.contains("vivaldi") ||
                img.contains("waterfox") || img.contains("palemoon") || img.contains("seamonkey");
+    }
+
+    private static String prettyProcessName(String img) {
+        if (img == null || img.isEmpty()) return "";
+        String lower = img.toLowerCase(Locale.ROOT);
+        if (lower.contains("msedge")) return "Edge";
+        if (lower.contains("chrome")) return "Chrome";
+        if (lower.contains("firefox")) return "Firefox";
+        if (lower.contains("brave")) return "Brave";
+        if (lower.contains("opera")) return "Opera";
+        if (lower.contains("vivaldi")) return "Vivaldi";
+        String stem = lower.endsWith(".exe") ? lower.substring(0, lower.length() - 4) : lower;
+        return stem.isEmpty() ? "" : Character.toUpperCase(stem.charAt(0)) + stem.substring(1);
+    }
+
+    private static String withAppInfo(String raw, String appName, String rawAppId) {
+        if (raw == null || raw.isEmpty()) return "";
+        String[] p = raw.split("\\|", -1);
+        String status = p.length > 0 ? p[0] : "Playing";
+        String title = p.length > 1 ? p[1] : "";
+        String artist = p.length > 2 ? p[2] : "";
+        String art = p.length > 3 ? p[3] : "";
+        String app = (p.length > 4 && !p[4].isEmpty()) ? p[4] : (appName == null ? "" : appName);
+        String pos = p.length > 5 ? p[5] : "0";
+        String len = p.length > 6 ? p[6] : "0";
+        String rawId = (p.length > 7 && !p[7].isEmpty()) ? p[7] : (rawAppId == null ? "" : rawAppId);
+        return status + "|" + title + "|" + artist + "|" + art + "|" + app + "|" + pos + "|" + len + "|" + rawId;
     }
 
     private static String stripExeSuffix(String title) {

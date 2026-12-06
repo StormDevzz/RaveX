@@ -1,202 +1,111 @@
-# RaveX
+# RaveX 1.5.1
 
-## November 15, 2026
+## December 6, 2026
+
+### Overview
+
+**RaveX 1.5.1** brings a winter visual refresh, real-time **Acrylic Blur** across the entire interface (MainMenu, ClickGUI, Color Palette, HUD, Notifications, and native Win32 tools), crisp upgraded font rendering, smooth **inventory & container opening animations**, frosted **Glass** hand shaders, a reworked **ArmorHud**, and major combat & movement improvements (**AutoCart** Insta-Cart rewrite, **KillAura** rotation & hit-registration fixes, **BasePlace** rewrite, **AutoCrystal** inventory crystal swap, **MultiTask** attacking while eating, and **NoPush** full liquid support).
+
+#### New main menu
+![New main menu](https://raw.githubusercontent.com/StormDevzz/RaveX/main/.github/media/1.5.1/new-main-menu.png)
+
+#### New Acrylic Blur effect for ClickGUI
+![New Acrylic Blur effect for ClickGUI](https://raw.githubusercontent.com/StormDevzz/RaveX/main/.github/media/1.5.1/clickgui-acrylic-blur.png)
+
+#### Inventory opening animation
+![Inventory opening animation](https://raw.githubusercontent.com/StormDevzz/RaveX/main/.github/media/1.5.1/inventory-open-animation.gif)
+
+#### Container opening animation
+![Container opening animation](https://raw.githubusercontent.com/StormDevzz/RaveX/main/.github/media/1.5.1/container-open-animation.gif)
+
+---
+
+### MainMenu & UI
+- **MainMenu** winter atmosphere added: high-resolution animated `ravexv2` logo with alpha-bleed edge cleanup and soft glow, rotating crystalline 128x128 snowflakes, frosted Acrylic Blur `1.5.1` build pill, custom Acrylic Blur buttons (with `CustomButtons` toggle to restore vanilla buttons and optional IAS account-button support), and a `Website` button opening `https://ravex-community.vercel.app/`.
+- **Fonts** rendering pipeline upgraded for crisp 1080p and 2K clarity: 1024x1024 4-mip-level font atlases, trilinear + 4x anisotropic sampling with tuned LOD bias, fixed Mojang intensity shader edge halo/alpha cutoff (via `MixinVanillaPackResources`), and `oversample: 8.0`.
+- **ClickGUI** Acrylic Blur fixed and re-enabled across category panels, toolbar, search bar, module descriptions, and **ColorPaletteModal** (with circular alpha checkerboard preview and soft shadow): mid-frame backdrop capture now includes `ClickGui.Background` (gradient + animated bottom accent glow with its own open/close animation), `GuiParticles`, and HUD seamlessly without cutout mismatches. Added an independent `AcrylicBlur` toggle in `ClickGui` (enabled by default), and unified default accent/outline/menu/notification colors to `#40A9F8` (`0xFF40A9F8`).
+- **ClickGUI** category drag highlight reworked into a smooth vector rounded outline with frame-rate-independent fade animation and uniform corners; toolbar buttons (`Macros`, `Profiles`, `Configs`, `Reset`, `HUD`) received a new hover animation with scale lift, outer accent aura, glass sheen, and expanding center-out indicator bar.
+- **ClickGUI** search redesigned with an expanding search bar, accent focus halo, bottom underline, pulsing caret, sliding result-count chip, smooth row/panel collapse & reveal transitions (without the black button flash), and rounded accent match highlights.
+- **Text Inputs** unified across the entire UI (`ClickGUI` search, numeric & string module settings like `Range`/`H-Speed` in `ClickGUI` & `HudEditor`, `ColorPaletteModal` hex field, `Configs`, `Profiles`, `Macros`, `AutoReGear`, `InvClean`, and block/entity browsers) with full text selection (mouse drag, double-click select-all, `Shift` + arrows, `Home`/`End`, `Ctrl+A`), clipboard (`Ctrl+C/X/V`), word navigation (`Ctrl+Left/Right/Backspace/Delete`), horizontal auto-scroll, pulsing caret, and automatic I-beam text cursor switching across all editable text & numeric fields.
+- **GuiParticles** added the `Snow` mode using `snowflake.png` with gentle downward drift, horizontal sway, and rotation, plus smooth open/close fade-and-scale transitions synchronized with ClickGUI.
+
+### Render
+- **Shaders** added the `Glass` mode for first-person hands and held items: live optical Acrylic Blur refraction with frosted bokeh, subtle prismatic edge dispersion, and beveled Fresnel rim highlights. Both `Color` and `Players` settings are automatically hidden/disabled in `Glass` mode (so `Glass` applies exclusively to first-person hands & held items), and the module description (EN/RU) was updated to reflect its shader and frosted Glass effects.
+- **NameTags** now displays target absorption/extra health (from Golden Apples / Enchanted Golden Apples) in gold (`+N`) alongside regular health.
+- **ESP** `Box2D` mode fixed to always render reliably via the world projection matrix, compute horizontal box width perpendicular to the camera-to-entity vector so the box never shrinks or expands while circling an entity, and upgraded visuals with crisp outer/inner contrast shadows, subtle glass tint fill, and corner highlights.
+- **NoRender** added `HitParticles` in the `Particles` group to hide combat hit/crit particles (`CRIT`, `ENCHANTED_HIT`, `DAMAGE_INDICATOR`, `SWEEP_ATTACK`).
+- **Shaders** color & translucency pipeline reworked across main hand, offhand, held items, and shields (`FlatHandType`, `ItemTranslucentType`, `HandRenderState`, `ShieldRenderState`, and updated render mixins): all shader effects honor the picked color and alpha on both hands (FireAura breathes evenly, EnergyGlow pulses in moving bands, Chroma drifts around the chosen hue, and offhand/shield items fade identically to the main hand).
+- **TunnelESP** fixed corridor side-wall axis checks (which previously prevented any tunnel from matching), added ceiling validation for 1x2 through 3x3 tunnels, and added heightmap culling so nearby and newly dug tunnels appear immediately.
+- **Hat** (formerly `ChinaHat`) modes reworked and expanded: added the `Christmas` mode rendering a depth-tested 3D Santa hat with a fluffy snow-white fur cuff, drooping crimson velvet cap behind the head (properly occluded from front view), and a 3D white pom-pom; `HatV1` is a smoother tapered cone with a soft brim and rim; `HatV2` has a slimmer drooping brim with a colored hat band instead of a white ring; `ChinaHat` stays intact. Fixed helmets (Netherite, Diamond, etc.) clipping through all hat modes by adjusting vertical clearance and hat scale when head armor is equipped, and fixed the hat spinning wildly when circling targets with `KillAura` by wrapping head yaw with `Mth.rotLerp` and shortest-arc exponential smoothing.
+- **Animations** added `SmoothInv` for smooth scale/slide open and close animations of inventory/container screens — including synchronized scaling of the 3D player preview inside Survival and Creative inventories, staggered diagonal pop-in/out animations for every slot item (including the 2×2 crafting grid), animated "Crafting"/"Создание" label, spring pop-in/out for the green Recipe Book button, smooth open/close slide & scale for the Recipe Book panel, and smooth slide/scale transitions for active status effects in the inventory; added `ChatOpen`, `ChatOpenMode` (`Slide`, `Pop`, `Fade`), and `ChatOpenSpeed` inside the `Chat` group, added a customizable `Sneak` camera group (`SneakMode`: `Smooth`/`Spring`/`Linear`/`Instant`, `SneakSpeed`, `SneakDepth`), and fixed `SmoothCamera` rotation jitter in third-person view and crouch/shift vertical jump jitter by smoothing the player position separately from the smoothed eye height and camera orbit arm.
+- **KillEffects** added the `Sound` section (`SoundMode` and `SoundVolume`) with classic killstreak announcer sounds (`FirstBlood`, `DoubleKill`, `TripleKill`, `UltraKill`, `MonsterKill`, `Rampage`, `Godlike`, `Headshot`, `Killstreak`, and `Random`).
+- **Skeleton** removed the `Glow` setting; skeletons are now rendered as clean lines with the configured width.
+- **Tracers** fixed rendering for targets behind the player using camera-space direction so lines always point to the correct screen edge.
+- **BlockOutline** now uses the block `VoxelShape` and renders every shape box, properly outlining slabs, flower pots, heads, and other non-full blocks while keeping `Thin` and `Thick` styles for full blocks; added a clean optional `Shader` toggle for a subtle breathing glow gradient and dual-pass bloom outline.
+- **FreeCam** keeps the vanilla block outline stable by recalculating `hitResult` every frame from the interpolated camera position and rotation.
+- **Borders** current chunk outline is always enabled and glides with sub-block, frame-rate-independent nanosecond exponential smoothing horizontally across chunk borders and vertically with interpolated player Y (eliminating integer rounding and 20 Hz vertical stutter).
+- **SourceFiller** added `Render` and `Color` settings and smoothly animates water source highlights (fade, scale, and slide).
+- **SwingAnimation** added the `Vanilla` mode where `Speed` also applies (`Speed = 1.0` preserves the exact vanilla swing duration).
+- **CityESP** module and its localization entries were removed.
 
 ### Combat
-- **BasePlace** rewritten as a full Java module. It now follows `AutoCrystal.currentTarget`, uses AutoCrystal's damage, range and wall-range settings, predicts target movement and selects an obsidian position that AutoCrystal can actually use.
-- BasePlace now disables itself and sends a warning when AutoCrystal is disabled or has no target. Warnings follow the Notifications `Mode` setting: Toast or chat text.
-- Fixed BasePlace not placing obsidian: the old self-damage filter ignored armor, toughness and line of sight, so every candidate was rejected. Self damage is now used only for scoring; AutoCrystal decides whether the resulting crystal is safe.
-- Obsidian is searched in the hotbar by default for legit play. Inventory swapping is optional through `SwapInv`.
-- BasePlace no longer requires end crystals in the inventory to start placing.
-- Stale AutoCrystal base positions no longer block new base placement; the active base must still deal enough damage to the current target.
+- **AutoCart** rewritten for fast Cart PvP ("Insta-Cart"): strictly checks all requirements (Rails, TNT Minecarts, a `Flame`-enchanted Bow, and Arrows), picks an adjacent block around the target with unobstructed arrow line of sight (never placing inside the target or self), stacks 1–4 TNT minecarts, and reliably syncs carried slot, aim rotation, minimum 4-tick Flame bow charge, and clean release packets so placed or existing TNT minecarts detonate immediately.
+- **AutoCrystal** now pulls end crystals from the inventory by default (`SwapInventory`), so CA can place crystals without holding one; `SwapMode` still offers `Silent`, `Strict`, and `None` (based on RSSLord's suggestion from Discord).
+- **KillAura** and **AutoCrystal** TargetESP (`Circle`, `Square`, `RaveXV1`) now animate in and out smoothly when acquiring, switching, or losing targets, using exact frame partial-tick interpolation; **KillAura** hit reliability fixed across `Tracker` and other rotation modes (initialized yaw/pitch on enable, computed fresh per-tick rotations in `onPreTick` before `sendPosition` with no 1-tick lag or duplicate steps, normalized yaw wrap, centered X/Z hitbox aiming for reliable server-side hit registration, fixed `Alternative`/close-range raytrace checks, and prevented `SmartCrits` soft-locks in water/ladders/low ceilings).
+- **BasePlace** rewritten as a full Java module following `AutoCrystal.currentTarget`: reuses AutoCrystal damage, range, and wall-range settings, predicts target movement, includes armor/toughness/line-of-sight calculations, searches hotbar obsidian by default (`SwapInv` optional, no crystals required in inventory), clears stale base positions, and disables itself with a notification (Toast or chat per Notifications `Mode`) when AutoCrystal is off or has no target.
+- **Surround**, **Trap**, **SelfTrap**, **BasePlace**, and **AnchorAura** block highlights now smoothly animate in and out (fade + scale) when toggled on or off; **Surround** also hides `Animate` when `Render` is disabled.
 
 ### HUD
-- **InvPreviewHud** now animates the hotbar selection highlight. The highlight slides smoothly between slots with a spring animation instead of jumping.
-- **SpeedometerHud** now smooths displayed speed changes with a spring animation. Switching between BPS and KMH is animated as well.
-- **ArrayListHud** added the `Animation` setting: `Default`, `Slide`, `Fade`, `Bounce` and `Wave`. `Default` preserves the previous behavior.
-- Changing the ArrayList animation mode now replays the entry animation immediately, so the selected style is visible without toggling modules.
-- ArrayList added blue-white highlight animations: `Slide` sweeps the highlight left to right, `Bounce` sweeps it back and forth, `Fade` pulses it. `Wave` keeps the per-character vertical wave.
-- **FpsHud** added the `Instant` option. When enabled, FPS is calculated from the last 12 frame times and updates every frame instead of using the slow vanilla counter.
-- **IndicatorsHud** description corrected. It now describes health, armor, TPS, speed and knockback indicators instead of target information.
+- **Hud** added the `AcrylicBlur` toggle (enabled by default), independently controlling Acrylic Blur for HUD modules, `KeystrokesHud`, `TargetHud`, notifications, and `HudEditor` without affecting `ClickGUI` or `MainMenu`. Removed the legacy `Drag` toggle so HUD layout editing happens cleanly in `HudEditor` (or chat dragging).
+- **HudEditor** added smooth spring pop-in/out animations when toggling HUD modules, prevented duplicate in-game HUD rendering while the editor is open, and returns to `ClickGUI` when opened from it (including via `Hud.HudEditor`).
+- **KeystrokesHud**, **TargetHud**, and **HudEditor** (panel, descriptions, and bottom scale hint) now use Acrylic Blur with smooth vector rounded outlines; **TargetHud** clearly displays Golden Apple / Enchanted Golden Apple absorption health (both golden bar segment at full HP and auto-fitting gold `+N` text that never overlaps gear icons) across all styles (`Classic`, `Sexy`, `New`); fixed vertical Acrylic Blur stretching on tall expanded `HudEditor` lists (e.g. `CurrencyHud`) by removing vertex UV clamping and clamping `HudPanel` height to the viewport, and fixed tilted `HudPanel` list clipping/disappearing while dragging by avoiding rotated `enableScissor` boxes during tilt transforms.
+- **ArmorHud** rewritten with a modern Acrylic Blur card, recessed glass armor tiles, smooth pop-in/out and container-width animations when equipping or removing armor, per-slot equip/unequip transitions, animated durability bars with low-durability pulse, optional percentage labels (`ShowPercent`), and clean `H/C/L/B` empty slot placeholders.
+- **Radar** entity blips now use full `partialTicks` interpolation, exponential world-position smoothing, and sub-pixel circle rendering so dots glide smoothly without 20 Hz jitter.
+- **ChatHud** background and Acrylic Blur removed so it acts purely as a clean chat position anchor.
+- **MediaHud** timeline fixed (corrects stale browser SMTC positions with `LastUpdatedTime` and smoothly extrapolates every frame), metadata refreshes faster without PowerShell fallback blocking native queries, and the active media player's real Windows application icon and process name are displayed via `ravex_mediaquery.dll` and `SystemUtility`.
+- **WatermarkHud** version text now uses a smooth travelling highlight with a soft gradient and sub-pixel vertical drift instead of per-character blinking.
+- **InvPreviewHud** animates the hotbar selection highlight with a spring animation and skips redundant item decorations for single undamaged items.
+- **SpeedometerHud** smooths speed changes and unit switches with a spring animation.
+- **ArrayListHud** added the `Animation` setting (`Default`, `Slide`, `Fade`, `Bounce`, `Wave`) with blue-white highlight animations and immediate preview when switching modes.
+- **FpsHud** added the `Instant` option calculating FPS from the last 12 frame times every frame.
+- **IndicatorsHud** description corrected to health, armor, TPS, speed, and knockback indicators.
+- HUD rendering is skipped entirely when hidden with `F1`, and entity scanning is skipped when `ESP`, `Tracers`, `NameTags`, and `MobOwner` are all disabled.
+
+### Movement, Player & World
+- **MultiTask** improved to reliably allow attacking entities (single-click, held LMB, and `KillAura`) while eating/using items simultaneously, in addition to mining blocks while eating.
+- **NoPush** `Liquid` fixed to block pushing from **all** fluids (water, Overworld/Nether lava, and any modded fluid) via `isPushedByFluid()` and zeroing fluid push velocity in `updateFluidHeightAndDoFluidPushing` without breaking fluid state detection.
+- **Speed** added `InWater` and `WaterSpeed` options enabling smooth speed acceleration even while swimming or walking in water across all modes.
+- **LiquidControl** collision can now be configured per liquid (`Water`, `Lava`, `Others`) with `None`, `Solid`, and `Surface` modes and a custom `SurfaceHeight`; the `Collision`, `Physics`, and `Overlay` groups start collapsed.
+- **FastClimb** (formerly `FastStairs`) now supports ladders, water, and stairs with `Vanilla`, `NCP`, and `Grim` modes plus `Speed`, `WaterSpeed`, `StairBoost`, and `OnlyMoving` options.
+- **Scaffold**, **AirPlace**, and **SourceFiller** block renders now smoothly animate in and out (fade + scale) when toggled on or off; **AirPlace**, **Scaffold**, and **ChestAura** also hide their render-dependent animation/fill options (`Animate`, `FadeDuration`, `Filled`) when `Render` is disabled.
+- **AutoFish** removed `AntiBreak` and durability checks, simplified settings to `AutoCast`, `Swap` (`Silent`, `Normal`, `None`), `CastDelay`, `ReelDelay`, and `Timeout`.
 
 ### Chat
-- Custom `^` command suggestions now animate their height, width and alpha smoothly.
-- Suggestion list is positioned like vanilla command suggestions, above the chat input.
-- Tab completion keeps showing hints until Space is pressed. Pressing Space now actually inserts the space and collapses the top-level hint list.
-- Typing a space after a command shows subcommand hints when the command has them, and hides the list when it does not.
-- Enter and Space during Tab cycling no longer cancel the key press.
+- Unified the `[RaveX]` chat prefix color to `#40A9F8` (`0xFF40A9F8`) across all client commands (`^bind`, `^config`, `^help`, `^ping`, etc.), chat alerts, and chat notifications.
+- Custom `^` command suggestions animate their height, width, and alpha smoothly and are positioned above the input like vanilla command suggestions.
+- Tab completion keeps showing hints until `Space` is pressed; `Space` inserts the space, collapses top-level hints, and shows subcommand hints when available.
+- `Enter` and `Space` during Tab cycling no longer cancel the key press.
 
-### Render
-- Fixed **Tracers** rendering when the target is behind the player. Behind targets now use camera-space direction and point to the correct screen edge instead of mirrored screen coordinates.
-- **BlockOutline** now uses the block's `VoxelShape` and renders every shape box. Flower pots, heads, slabs and other non-full blocks outline correctly instead of using a full cube.
-- Full blocks keep the previous Thin and Thick outline styles.
-- Vanilla block outline is now stable with **FreeCam**: `hitResult` is recalculated every frame from the interpolated FreeCam camera position and rotation.
-- **Borders** `CurrentChunk` is always enabled. The current chunk highlight smoothly interpolates its position when crossing chunk borders and fades in smoothly.
-- **SourceFiller** added `Render` and `Color` settings. The water source highlight now slides between blocks and fades in and out smoothly. The nearest water source is selected instead of the first scanned block.
-- **SwingAnimation** added the `Vanilla` mode. It uses the normal vanilla first-person swing instead of a custom pose.
-- SwingAnimation `Speed` now applies to the `Vanilla` mode. At `Speed = 1.0` the swing duration is left completely untouched, so it matches vanilla exactly. Other speeds scale the vanilla 6-tick duration.
+### Commands
+- Added `ping` (alias `latency`) showing your current server latency in ms (tab-list with `FastLatency` fallback), or pinging any external server with `ping <address>` via `ServerStatusPingTask` and `ServerPingUtility` fallback (displaying host/port, version, player count, latency, and MOTD).
+- Added `drop` (alias `dropall`) dropping all items from your main inventory and hotbar while leaving equipped armor and offhand intact.
+- Added `uptime` (alias `up`) showing how long the game has been running in days, hours, minutes, and seconds.
+- Added `xray` (alias `xr`) to manage the Xray module from chat (`toggle`, `add <block>`, `remove <block>`, `list`, `reset`), resolving block IDs through `Identifier` and refreshing the level renderer automatically.
+- Added `connect` (alias `conn`) to join a server by address (`connect <address>`), reusing the vanilla `ConnectScreen` flow on the main thread.
+- Added `website` (aliases `site`, `web`) opening `https://ravex-community.vercel.app/` in the default browser.
 
 ### Client
-- **RichPresence** no longer uses the native Discord implementation. The module now uses the bundled `DiscordIPC` Java library.
-- RichPresence connects immediately when Discord is available, sends the first status right away and updates it every 5 seconds.
-- If Discord is not running, the module retries briefly and then disables itself with a toast. When Discord closes, the module disables itself.
-- Duplicate RichPresence enable calls no longer start multiple update threads.
-- Native Rich Presence library is no longer loaded, which removes the long handshake stalls and the related process crash.
-- **Weather** now detects when `NoRender` has the weather option enabled, disables itself and shows a warning in Russian or English.
-- **Notifications** item collection now works for the player's own pickups. The `Self` option defaults to enabled.
-- Item collection Toast notifications now show the picked up item icon, including stack count, and use a proper "You picked up" message for self pickups.
-- Item collection pickup detection radius increased to 2 blocks so moving item entities are not missed.
-- Fixed pickup and tracker messages that contained corrupted text formatting.
-- **Notifications Tracker** now tracks the player under the crosshair or the nearest player within 20 blocks and reports held crystals, enchanted golden apples, golden apples, potions, shields and totems.
-- Tracker notifications use cooldowns to avoid spam and keep the existing gapple use, potion use, totem pop and shield break messages.
+- Client notifications (center notifications and toasts) use rounded Acrylic Blur backgrounds (`NotificationManager`), and self-pickups display item icons and stack counts while the tracker follows the crosshair target or nearest player within 20 blocks.
+- Fixed **Baritone** initializing before Minecraft created the client instance (which caused a `NullPointerException`; reported by RSSLord): default config application is deferred to the first client tick, Baritone refuses early initialization, and configs are no longer overwritten on shutdown if never applied.
+- **ConfigManager** added automatic legacy config migration for renamed modules (`ChinaHat` -> `Hat`, `FastStairs` -> `FastClimb`, `AutoReplant` -> `AutoFarm`) and skips serializing `GroupParameter` headers.
+- **RichPresence** switched to the bundled `DiscordIPC` Java library, connecting immediately, updating every 5 seconds, and disabling itself with a toast when Discord is unavailable.
+- **Weather** detects when `NoRender` weather suppression is active, disables itself, and shows a warning in Russian or English.
+- **DesktopGui** rewritten in a cleaner dark style with the `ravexv2` icon, removing the white Windows 11 DWM frame and adding native Windows Acrylic Blur Behind (`win_acrylic.hpp`).
+- **Calculator** rewritten in the classic Windows 7 style with native Windows Acrylic Blur Behind (`win_acrylic.hpp`).
 
-### World
-- **AutoFish** removed the `AntiBreak` option.
-- AutoFish `Swap` is now a mode: `Silent`, `Normal` or `None`.
-- AutoFish settings simplified to `AutoCast`, `Swap`, `CastDelay`, `ReelDelay` and `Timeout`.
-- Fishing rod selection no longer checks durability, since the AntiBreak option was removed.
-
-### Verification
-- `gradlew compileJava` passes.
-- Client startup tested with the new RichPresence implementation: Discord connection succeeds and the first presence is sent immediately.
-
-## November 7, 2026
-
-### Loader
-- Loader window is now draggable (mouse events properly handled on the content pane).
-- Added Windows acrylic blur effect to the loader window (DWM SetWindowCompositionAttribute + DwmEnableBlurBehindWindow), with proper HWND retrieval and delayed application after window is shown.
-- Replaced the old single-arc loading spinner with a rotating dots spinner (5 dots with staggered delays and non-linear rotation/opacity keyframes).
-- Loading dots are now white; animation speed increased.
-- Fixed text rendering issues on the acrylic backdrop: switched text antialiasing from LCD/ClearType (colored fringes) to grayscale gasp-based antialiasing; disabled antialiasing for the "X" letter to remove blue outline.
-- Text elements (OS version, system info, extra info, status) are now truncated with "..." if they exceed the available width.
-- OS version string now shows the localized Windows edition and release (e.g. "Windows 11 Pro 25H2") via WMI `Win32_OperatingSystem.Caption` + registry `DisplayVersion`, supporting all Windows display languages.
-- Loader window now appears in the taskbar (changed from `JWindow` to undecorated `JFrame`).
-- Fixed window transparency/flickering during drag (override `update()` to skip background erase, `repaint()` after `setLocation`).
-
-### RichPresence (Discord)
-- Fixed Discord IPC handshake: expected opcode was incorrectly set to 2 (Close) instead of 1 (Frame), causing all handshakes to fail. Status now updates correctly.
-- Fixed window freeze when disabling RichPresence (deadlock between `updateThread` holding `rpcMutex` and `nativeShutdown` acquiring it) — added `join(2000)` timeout.
-- Added diagnostic logging (`isConnected`, `sent:` state/details).
-
-### Removed Lua integration
-- Removed `LuaManager` (660 lines), Lua resource files, and C++ Lua native code.
-- Removed `org.luaj:luaj-jse` dependency from `build.gradle`.
-- `Handshake` module now uses only built-in modes (Basic/Forge/Lunar/Custom) without Lua `onHandshake` override.
-
-### Loader (launcher integration)
-- Embedded JAR-in-JAR dependencies (including JNA) are now extracted to a temp directory and added to the loader process classpath, so acrylic blur works when running through external launchers (Freesm Launcher, etc.).
-
-### Native layer
-- Updated `ravex_dc.dll` manifest hash and rebuilt the native library with the handshake fix.
-- Added "loader" to `preloadDependencies` in `NativeLoader`.
-
-## November 1, 2026
-
-## KickX Launcher v1.3 (Windows)
-
-- KickX Launcher for Windows is now version **1.3** (not 1.3.0). Version reflected in `app.rc`, `app.manifest` and `build_info.h.in`.
-- Launcher self-update: download hash verification, DPAPI-encrypted tokens, safe uninstall, offline/config/java crash fixes, faster mod search, "what's new" dialog.
-- New launcher themes: Hungarian language, Win95 and Vista themes.
-- Support for the Linux KickX Launcher ended on **October 11, 2026**. The Linux launcher is no longer developed or supported.
-- The Windows KickX Launcher continues to be updated. The Windows launcher version is not mentioned in README.
-
-## Build system
-
-- Native libraries (C++ DLL/so) are now built **only** when explicitly running `./gradlew build`. Regular run/build tasks (e.g. `./gradlew runClient`) no longer trigger the native CMake build. The native build still runs before resource processing within `./gradlew build`.
-- Removed the temporary `scripts/` folder (`generate_intro.py`, `sync_native_manifest.py`, pycache).
-- Native libraries verified: full CMake/MSVC build succeeded (all `ravex_*.dll`, `kickx_launcher.exe`, `KickXSetup.exe`) and the `ravex_native_smoke` ctest passed.
-
-## Native layer (C++ / JNI) reworked and extended
-
-A large set of native hooks was added or reworked across many modules:
-
-- **AutoClicker** (`autoclicker_jni.cpp`)
-- **AutoCrystal** (extensive): `autocrtystal.cpp` + JNI, `armorfucker` (armor durability/evaluation/penetration/prioritizer), `conditions` (grim/player/world), `damage` (armor/collateral/calculator/logger/modifier/prediction/explosion/raycast/shield), `effects` (particle/render/sound/visual), `timings` (delay/latency/predict/scheduler/throttle/ticks/manager), `tracker` (block/crystal/knockback/motion/prediction/target/velocity), `ncp_timings`.
-- **AnchorAura**, **AntiBot**, **AntiPearl**, **AntiQuit** (`antiquit`), **AntiRegear**
-- **AutoDrop**, **AutoRegear**, **BasePlace**, **BedBomb**, **BowAim**, **Breaker**, **Burrow**
-- **Calculator**, **ChunkExploit**, **DC**, **DesktopGUI**
-- **EcFarmer**, **Elytra++**, **FakePearl**, **HoleFill**
-- **KillAura** (`killaura_jni.cpp`)
-- **MediaQuery**, **NameTags**, **NoPacketKick**
-- **Nuker** (`nuker.cpp` + JNI)
-- **PacketMine**, **PearlTarget**, **Phase**, **Quiver**, **SelfTrap**
-- **Shaders**, **ShieldFucker**, **TNTaura**, **Trap**
-- Plugins: **FastExp**, **FileProt**, **NativeSc**
-- Shared: JNI bridge (`jni_bridge.cpp`/`jni_bridge.hpp`), Lua context, native manager, C addon loader (`c_addon_loader.c`, `common.c`), font SDF (`font_sdf_jni.cpp`), mediaquery JNI.
-
-## Java modules
-
-### Combat
-- **AutoCrystal** (`modules/combat/AutoCrystal.java`)
-
-### HUD
-- **ArmorHud**, **ArrayListHud**, **WatermarkHud**
-- **InvPreviewHud**: now fades out smoothly (animated alpha) and disappears completely when the inventory is empty; shown only when at least one item is present or in the HUD editor. Selection highlight, panel, icon, text and counter all fade with the animation.
-
-### Misc
-- **AntiQuit**, **AutoAuth**, **AutoLog**, **BlockMixer**, **FastItem**, **MessageAura**, **PacketHelper**, **PingSpoof**, **StashFinder**
-
-### Movement
-- **AntiVoid**, **AutoWalk**, **FastStairs**, **HighJump**, **LongJump**, **NoFall**, **NoWeb**, **ReverseStep**, **RidingHelper**, **SafeWalk**
-- **GuiMove**: new option `DisableInClickGui` - when enabled, GuiMove does not move the player while the RaveX ClickGUI is open.
-
-### Player
-- **AutoArmor**, **AutoMend**, **AutoRespawn**, **ElytraHelper**, **GhostHand**, **ItemSaver**, **Replenish**, **SourceFiller**, **ViewLock**
-
-### Render
-- **ESP**, **Shaders**, **ShiftInterp**, **ViewModel**
-
-### World
-- **AutoFish**, **AutoSign**, **AutoTrade**, **AutoWither**, **ECFarmer**, **PVEUtils**, **Scaffold**, **Nuker** (+ `NukerData`)
-
-## HUD / rendering
-
-- **Blur backgrounds**: All HUD module panels now render with a real blurred/frosted-glass background. `Render2DUtility.drawBlurBackground()` uses `drawGradientBlurredShadow` (real Gaussian-blurred textures via `GaussianFilter`) for a soft outer shadow, plus a more opaque frosted panel (`0xD8000000`, ~84% black) and a subtle border (`0x60FFFFFF`) for glass definition. Panel transparency was reduced (panels are more opaque) for better readability.
-- `HudRendererUtility.drawBackground()` now supports an optional `alpha` parameter for fading panels; used by `InvPreviewHud` (fade-out when inventory empties) and `WatermarkHud` (intro reveal).
-- Modules using `drawBackground`: ArmorHud, ArrayListHud, CooldownsHud, CoordsHud, CurrencyHud, FpsHud, IndicatorsHud, ServerBrandHud, SpeedometerHud, TpsHud, BindListHud, ChatHud, ChestCounterHud, HotbarHud, MediaHud, RamHud, StaffBoardHud, WatermarkHud, InvPreviewHud (all migrated from `Render2DUtility.drawRound()` to `HudRendererUtility.drawBackground()`).
-- **HotbarHud**: the custom hotbar panel is positioned exactly at the vanilla health/hunger bars level (top of panel aligned with health bars, bottom-center), with hardcoded offset **OffsetX=10, OffsetY=3**. Only the custom hotbar slots and selection highlight are drawn; health, hunger, armor and experience are rendered by vanilla Minecraft (no custom stat bars anymore, so nothing overlaps or duplicates the vanilla HUD).
-- **ArmorHud**: smooth fade-in/fade-out animation (animated alpha) when armor pieces appear or disappear, instead of instant show/hide.
-- **CooldownsHud**: fixed dragging in the HUD editor - the element no longer resizes dynamically while being dragged, so it moves smoothly and predictably.
-- **Cursor hover**: in both **ClickGUI** and **HudEditorScreen**, the mouse cursor changes to a hand when hovering over HUD modules/elements, and resets to default when not hovering.
-- Vanilla hotbar slots are cancelled when HotbarHud + Hud are enabled, so the custom hotbar replaces the vanilla one without duplicating health/hunger/armor/XP.
-- Mixins reworked: `MixinInGameHUD` now cancels only `renderItemHotbar` (vanilla slots) so health/hunger/armor/XP keep rendering vanilla; the earlier non-existent `renderHealth`/`renderArmor`/`renderFood` inject targets that crashed the game were removed.
-
-## GUI
-
-- **ClickGUI** reworked: `AutoReGearScreen`, `CategoryPanel`, `ColorPaletteModal`, `ConfigsScreen`, `InvCleanScreen`, `MacroScreen`, `ModuleButton`, `ParameterElement`, `ProfilesScreen`, `SubScreenStyle`.
-- **HUD editor**: `HudEditorScreen`, `HudModuleEntry`, `HudPanel` (removed `HudParameterEntry`).
-- **Onboarding**: `OnboardingScreen`.
-- **Browser**: `BlockBrowserScreen`, `SearchBrowserScreen`.
-- **Changelog**: `ChangelogScreen`, `ChangelogManager`.
-- **Tooltips**: `ShulkerDataTooltipComponent`, `ShulkerTooltipComponent`.
-- **Update**: `UpdateScreen`, `UpdateManager`, `UpdateInstaller`.
-- Descriptions: `ClickGuiDescriptions`, `HudDescriptions`.
-
-## Managers / core
-
-- **AddonManager**, **ChangelogManager**, **ConfigManager**, **LayoutManager**, **LuaManager**, **ModuleManager**, **UpdateManager**.
-- Removed: `HandShaderManager`, `PlayerShaderManager`.
-- Loader: `NativeBridge`, `AddonLoader`, `CAddonManager`.
-- Native scripts (`PanicCmd`) and shader managers removed.
-
-## Mixins
-
-Extensive mixin changes across: client (`Minecraft`, `LocalPlayer`, `Mouse`, `MultiPlayerGameMode`, `SoundEngine`, `ClientPacketListener`, `ClientBrandRetriever`, `LocalPlayerDeath`), entity (`Entity`, `NoWeb`), font (`FontManager`), menu (`TitleScreen`), movement (`Flight`, `GuiMove`, `LivingEntityTravel`, `NoRotate`, `PlayerNoSlow`, `Speed`, `Spider`; removed `Timer`), network (`Connection`, `AccessorMultiPlayerGameMode`), player (`GhostHand`, `PlayerInfo`), render (`ChatHud`, `ClientTooltipComponent`, `DeltaTrackerTimer`, `EndCrystalRenderer`, `InGameHUD`, `ItemStack`, `LevelRenderer`, `LivingEntityRenderer`, `MultiBufferSource`, `SubmitNodeStorage`), realms (`RealmsClient`).
-
-## Commands, events, parameters, utilities
-
-- Commands: `BindCmd`, `CalcCmd`, `ConfigCmd`, `FriendCmd`, `HelpCmd`, `SayCmd`, `ToggleCmd`, `WaypointCmd` (removed `PanicCmd`); core `Cmd`, `CmdReg`.
-- Events: `DeathEvent`.
-- Parameters: `ModeParameter`.
-- Utilities: `ContainerUtility`, `RotationUtility`, `BlockRendererUtility`, `FontRenderUtility`, `Render2DUtility`, `Render3DUtility`, `TextureLoaderUtility`, `AnimationUtility` (+ native), `ShaderNative`, `LanguageUtility`.
-
-## Documentation
-
-- README: strictly split - English section on top, Russian section on the bottom, with cross-links at the start of each part. Removed mentions of Windows 10 IoT Enterprise LTSC (only Windows 10 21H2/22H2 or Windows 11 remain). Added note that Linux KickX Launcher support ended on October 11, 2026; the Windows launcher continues to be updated (its version is not listed in README).
-- `CONTRIBUTING.md`, `.github/workflows/release_and_notify.yml`, `.gitignore` updated.
-
-## Compatibility
-
-- Minecraft 1.21.11
-- Fabric Loader 0.19.3
-- Java 21
+### Native & Build
+- Bumped `mod_version` to `1.5.1` in `gradle.properties`.
+- Added shared Windows 10/11 Acrylic Blur helper (`src/main/cpp/common/include/win_acrylic.hpp`) for native Win32 windows.
+- Rebuilt `ravex_desktopgui.dll`, `ravex_calculator.dll`, `ravex_mediaquery.dll`, `ravex_shaderfx.dll`, and `ravex_native_manager.exe`, updating SHA-256 hashes in `NativeLoader`.
+- Reworked **LoaderWindow** animations and `1.5.1` title with hover reveal and staggered intro animation.
+- Added JUnit 5 unit test suite (`SearchUtilityTest`, `ColorUtilityTest`) in `build.gradle` / `src/test/`, added `.githooks/pre-commit`, and updated `AGENTS.md` and `CONTRIBUTING.md`.

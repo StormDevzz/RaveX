@@ -54,5 +54,37 @@
   "no_settings": {
     "category": "master",
     "sounds": [ "ravex:no_settings" ]
+  },
+  "kill_firstblood": {
+    "category": "master",
+    "sounds": [ "ravex:kill/firstblood" ]
+  },
+  "kill_doublekill": {
+    "category": "master",
+    "sounds": [ "ravex:kill/doublekill" ]
+  },
+  "kill_triplekill": {
+    "category": "master",
+    "sounds": [ "ravex:kill/triplekill" ]
+  },
+  "kill_ultrakill": {
+    "category": "master",
+    "sounds": [ "ravex:kill/ultrakill" ]
+  },
+  "kill_monsterkill": {
+    "category": "master",
+    "sounds": [ "ravex:kill/monsterkill" ]
+  },
+  "kill_rampage": {
+    "category": "master",
+    "sounds": [ "ravex:kill/rampage" ]
+  },
+  "kill_godlike": {
+    "category": "master",
+    "sounds": [ "ravex:kill/godlike" ]
+  },
+  "kill_headshot": {
+    "category": "master",
+    "sounds": [ "ravex:kill/headshot" ]
   }
 }

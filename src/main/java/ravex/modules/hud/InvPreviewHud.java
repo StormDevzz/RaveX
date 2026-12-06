@@ -143,6 +143,9 @@ public class InvPreviewHud extends ravex.modules.Module {
             ItemStack stack = InventoryUtility.getItem(mc.getPlayer(), inventorySlot);
             if (stack.isEmpty()) return;
             graphics.renderItem(stack, x + 1, y + 1);
-            graphics.renderItemDecorations(mc.getFont(), stack, x + 1, y + 1);
+            // decorations draw nothing for a single undamaged item, skip the extra text calls
+            if (stack.getCount() > 1 || stack.isDamageableItem()) {
+                graphics.renderItemDecorations(mc.getFont(), stack, x + 1, y + 1);
+            }
         }
 }

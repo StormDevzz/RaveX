@@ -13,6 +13,8 @@ public class NoRender {
     public boolean explosions = true;
     @Parameter(name = "Sprint", visible = "groupParticles")
     public boolean sprint = false;
+    @Parameter(name = "HitParticles", visible = "groupParticles")
+    public boolean hitParticles = false;
 
     @Parameter(name = "Misc", group = true)
     public boolean groupMisc = false;

@@ -32,7 +32,10 @@ public class ColorPaletteModal {
     private static final int MAX_RECENT = 10;
 
     private boolean editingHex = false;
-    private String hexInput = "";
+    private final ravex.utility.render.TextInputState hexInputState = new ravex.utility.render.TextInputState(
+        8, cp -> (cp >= '0' && cp <= '9') || (cp >= 'a' && cp <= 'f') || (cp >= 'A' && cp <= 'F')
+    );
+    private int lastHexX = 0, lastHexY = 0, lastHexW = 0, lastHexH = 0;
     private boolean open = true;
     private Runnable onClose = null;
     private float openAnim = 0f;
@@ -229,15 +232,28 @@ public class ColorPaletteModal {
         }
 
 
-        Render2DUtility.drawRound(graphics, mx, my, modalWidth, modalHeight, 8, 0xCC0D0D14);
-        Render2DUtility.drawSmoothRoundOutline(graphics, mx, my, modalWidth, modalHeight, 8, 1, 0xFF1C1C2A);
+        boolean inHudEditor = MinecraftWrapper.getWrapper().getScreen() instanceof ravex.gui.hudeditor.HudEditorScreen;
+        boolean useAcrylic = inHudEditor
+            ? ravex.modules.client.Hud.isAcrylicBlurEnabled()
+            : ClickGui.isAcrylicBlurEnabled();
+        Render2DUtility.drawNineSliceShadow(graphics, mx, my, modalWidth, modalHeight, 8, 6, ColorUtility.multiplyAlpha(0x52000000, ease));
+        boolean blurred = useAcrylic && ravex.utility.render.KawaseBlur.drawAcrylic(graphics, mx, my, modalWidth, modalHeight, 8, ease);
+        if (blurred) {
+            int tintColor = ColorUtility.withAlpha(0x0A0C14, Math.round(0.46f * ease * 255f));
+            ravex.utility.render.KawaseBlur.drawRoundedSolid(graphics, mx, my, modalWidth, modalHeight, 8, tintColor);
+        } else {
+            int fallbackColor = ColorUtility.withAlpha(0x0D0D14, Math.round(212 * ease));
+            ravex.utility.render.KawaseBlur.drawRoundedSolid(graphics, mx, my, modalWidth, modalHeight, 8, fallbackColor);
+        }
+        int modalOutline = ColorUtility.withAlpha(ColorUtility.getActiveColor(), Math.round(150 * ease));
+        ravex.utility.render.KawaseBlur.drawRoundedOutline(graphics, mx, my, modalWidth, modalHeight, 8, 1.0f, modalOutline);
 
         int activeColor = getArgb() | 0xFF000000;
 
 
         FontRenderUtility.drawString(graphics, ravex.utility.misc.LanguageUtility.t("pal_title"), mx + 12, my + 10, 0xFFE5E5F0, false);
 
-        graphics.fill(mx + 10, my + 23, mx + modalWidth - 10, my + 24, 0xFF252535);
+        graphics.fill(mx + 10, my + 23, mx + modalWidth - 10, my + 24, ColorUtility.withAlpha(0xFFFFFF, Math.round(32 * ease)));
 
 
         graphics.blit(RenderPipelines.GUI_TEXTURED, PaletteTextureUtility.getSvGradient(hue), svX, svY, 0f, 0f, svSize, svSize, PaletteTextureUtility.SIZE, PaletteTextureUtility.SIZE, PaletteTextureUtility.SIZE, PaletteTextureUtility.SIZE, 0xFFFFFFFF);
@@ -288,28 +304,41 @@ public class ColorPaletteModal {
         int previewY = previewCY - previewRadius;
 
         int checkerCell = 4;
+        float rSq = (previewRadius - 0.5f) * (previewRadius - 0.5f);
         for (int py = 0; py < previewSize; py += checkerCell) {
+            int y1 = Math.min(py + checkerCell, previewSize);
+            float cyMid = (py + y1) * 0.5f - previewRadius;
             for (int px = 0; px < previewSize; px += checkerCell) {
+                int x1 = Math.min(px + checkerCell, previewSize);
+                float cxMid = (px + x1) * 0.5f - previewRadius;
+                if (cxMid * cxMid + cyMid * cyMid > rSq) continue;
                 boolean light = ((px / checkerCell) + (py / checkerCell)) % 2 == 0;
                 int chk = light ? 0xFF888888 : 0xFF444444;
-                graphics.fill(previewX + px, previewY + py, previewX + Math.min(px + checkerCell, previewSize), previewY + Math.min(py + checkerCell, previewSize), chk);
+                graphics.fill(previewX + px, previewY + py, previewX + x1, previewY + y1, chk);
             }
         }
 
         Render2DUtility.drawRound(graphics, previewX, previewY, previewSize, previewSize, previewRadius, getArgb());
-        Render2DUtility.drawRoundCutout(graphics, previewX, previewY, previewSize, previewSize, previewRadius, 0xFF0D0D14);
-        Render2DUtility.drawSmoothRoundOutline(graphics, previewX, previewY, previewSize, previewSize, previewRadius, 1, 0xFF4A4A5A);
+        Render2DUtility.drawSmoothRoundOutline(graphics, previewX, previewY, previewSize, previewSize, previewRadius, 1, 0xAAFFFFFF);
 
 
-        String hex = editingHex ? hexInput : String.format("%08X", getArgb() & 0xFFFFFFFF);
-        int hw = FontRenderUtility.getStringWidth(hex);
-        int hexX = previewCX - hw / 2;
         int hexY = my + 82;
-        FontRenderUtility.drawString(graphics, hex, hexX, hexY, editingHex ? 0xFF5599FF : 0xFFAAAAAA, false);
-
+        int hexH = FontRenderUtility.getFontHeight() + 4;
         if (editingHex) {
-            graphics.fill(hexX - 1, hexY + FontRenderUtility.getFontHeight() + 1,
-                          hexX + hw + 1, hexY + FontRenderUtility.getFontHeight() + 3, 0xFF5599FF);
+            hexInputState.renderCentered(graphics, previewCX, hexY, 64, 0xFFF4F7FF, ColorUtility.getActiveColor(), true);
+            lastHexX = previewCX - 34;
+            lastHexY = hexY - 2;
+            lastHexW = 68;
+            lastHexH = hexH;
+        } else {
+            String hex = String.format("%08X", getArgb() & 0xFFFFFFFF);
+            int hw = FontRenderUtility.getStringWidth(hex);
+            FontRenderUtility.drawString(graphics, hex, previewCX - hw / 2, hexY, 0xFFAAAAAA, false);
+            int hitW = Math.max(48, hw + 8);
+            lastHexX = previewCX - hitW / 2;
+            lastHexY = hexY - 2;
+            lastHexW = hitW;
+            lastHexH = hexH;
         }
 
 
@@ -531,16 +560,18 @@ public class ColorPaletteModal {
         }
 
         int previewCX = mxLeft + 175;
-        String hex = editingHex ? hexInput : String.format("%08X", getArgb() & 0xFFFFFFFF);
-        int hw = FontRenderUtility.getStringWidth(hex);
+        String hex = editingHex ? hexInputState.getText() : String.format("%08X", getArgb() & 0xFFFFFFFF);
+        int hw = Math.max(48, FontRenderUtility.getStringWidth(hex));
         int hexX = previewCX - hw / 2;
         int hexY = myTop + 82;
         int fh = FontRenderUtility.getFontHeight();
-        if (mx >= hexX - 2 && mx <= hexX + hw + 2 && my >= hexY - 2 && my <= hexY + fh + 4) {
-            editingHex = !editingHex;
-            hexInput = String.format("%08X", getArgb() & 0xFFFFFFFF);
+        if ((editingHex && hexInputState.containsLastBox(mx, my))
+                || (mx >= hexX - 4 && mx <= hexX + hw + 4 && my >= hexY - 3 && my <= hexY + fh + 4)) {
             if (!editingHex) {
-                applyHexInput();
+                editingHex = true;
+                hexInputState.setTextAndSelectAll(String.format("%08X", getArgb() & 0xFFFFFFFF));
+            } else {
+                hexInputState.handleMouseClicked(mx, button);
             }
             playClickSound();
             return true;
@@ -672,23 +703,42 @@ public class ColorPaletteModal {
         return true;
     }
 
+    public boolean wantsIbeamCursor(double mouseX, double mouseY) {
+        if (editingHex && (hexInputState.isDragging() || hexInputState.containsLastBox(mouseX, mouseY))) {
+            return true;
+        }
+        return lastHexW > 0 && lastHexH > 0
+            && mouseX >= lastHexX && mouseX <= lastHexX + lastHexW
+            && mouseY >= lastHexY && mouseY <= lastHexY + lastHexH;
+    }
+
+    public boolean mouseDragged(double mouseX, int button) {
+        if (editingHex) {
+            return hexInputState.handleMouseDragged(mouseX, button);
+        }
+        return false;
+    }
+
+    public void mouseReleased() {
+        hexInputState.stopDragging();
+    }
+
     public boolean keyPressed(int key) {
         if (closing) return true;
         if (editingHex) {
-            if (key == GLFW.GLFW_KEY_ENTER) {
+            if (key == GLFW.GLFW_KEY_ENTER || key == GLFW.GLFW_KEY_KP_ENTER) {
                 applyHexInput();
                 editingHex = false;
+                hexInputState.stopDragging();
                 playClickSound();
                 return true;
             }
             if (key == GLFW.GLFW_KEY_ESCAPE) {
                 editingHex = false;
+                hexInputState.stopDragging();
                 return true;
             }
-            if (key == GLFW.GLFW_KEY_BACKSPACE && !hexInput.isEmpty()) {
-                hexInput = hexInput.substring(0, hexInput.length() - 1);
-                return true;
-            }
+            hexInputState.handleKeyPressed(key);
             return true;
         }
         if (key == GLFW.GLFW_KEY_ESCAPE || key == GLFW.GLFW_KEY_ENTER) {
@@ -701,20 +751,19 @@ public class ColorPaletteModal {
     }
 
     public boolean charTyped(char codePoint) {
-        if (editingHex && hexInput.length() < 8) {
-            String hexChars = "0123456789abcdefABCDEF";
-            if (hexChars.indexOf(codePoint) >= 0) {
-                hexInput += Character.toUpperCase(codePoint);
-                return true;
-            }
+        if (editingHex) {
+            hexInputState.handleCharTyped(Character.toUpperCase(codePoint));
+            return true;
         }
         return true;
     }
 
     private void applyHexInput() {
-        if (hexInput.length() != 8) return;
+        String hex = hexInputState.getText().trim().toUpperCase(java.util.Locale.ROOT);
+        if (hex.length() == 6) hex = "FF" + hex;
+        if (hex.length() != 8) return;
         try {
-            int argb = (int) Long.parseLong(hexInput, 16);
+            int argb = (int) Long.parseLong(hex, 16);
             setFromArgb(argb);
             commitColor(argb);
         } catch (NumberFormatException ignored) {}

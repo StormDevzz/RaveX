@@ -3,7 +3,7 @@ import ravex.modules.annotations.Module;
 import ravex.modules.annotations.Parameter;
 @Module(name = "GuiParticles", category = "Client")
 public class GuiParticles {
-    @Parameter(name = "Type", modes = {"Star", "Bone", "Fire", "Sun", "Thunder", "Wave"})
+    @Parameter(name = "Type", modes = {"Star", "Bone", "Fire", "Sun", "Thunder", "Wave", "Snow"})
     public String type = "Star";
     @Parameter(name = "Color", color = true)
     public int color = 0xFF40A9F8;

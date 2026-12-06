@@ -9,7 +9,7 @@ public class Settings {
     @Parameter(name = "ModuleTextX", min = 3, max = 30, step = 1)
     public double moduleTextX = 9;
     @Parameter(name = "MenuColor", color = true)
-    public int menuColor = 0xFF0066FF;
+    public int menuColor = 0xFF40A9F8;
     @Parameter(name = "Language", modes = {"English", "Russian"})
     public String ModeParameter = "English";
     private String prevLanguage = "English";

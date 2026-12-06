@@ -28,6 +28,8 @@ public class MediaHud extends ravex.modules.Module {
     public static native String nativeGetNowPlaying();
     public static native byte[] nativeDownloadArt(String url);
     public static native boolean nativeIsAvailable();
+    public static native byte[] nativeGetAppIcon(String rawAppId, String appName);
+    public static native String nativeGetAppDisplayName(String rawAppId);
 
     private static final Identifier ICON = TextureLoaderUtility.HUD_MEDIA_WHITE;
     private static final int IS = HudRendererUtility.getIconSize();
@@ -35,14 +37,19 @@ public class MediaHud extends ravex.modules.Module {
     private volatile String cachedTitle = "";
     private volatile String cachedArtist = "";
     private volatile String cachedSource = "";
+    private volatile String cachedRawAppId = "";
     private volatile boolean cachedPlaying = false;
     private volatile long cachedPosition = 0;
     private volatile long cachedLength = 0;
 
     private String lastLoadedKey = "";
+    private String lastAppIconKey = "";
     private int coverSize = 22;
     private DynamicTexture coverTexture;
     private Identifier coverId;
+    private DynamicTexture appIconTexture;
+    private Identifier appIconId;
+    private static final int APP_ICON_TEX_SIZE = 36;
     private static final int COVER_BORDER = 2;
     private volatile long lastPositionTime;
     private volatile long displayPosition;
@@ -53,10 +60,22 @@ public class MediaHud extends ravex.modules.Module {
 
     private volatile long lastSuccessfulPollTime = 0;
     private static final long STALE_GRACE_MS = 3000;
-    private static final long SEEK_BACK_US = 500000L;
-    private static final long SOURCE_STALL_TOLERANCE_US = 750000L;
     private long lastSourcePos;
     private long lastSourcePollNanos;
+    private long lastFallbackPoll;
+    private String cachedFallback = "";
+
+    // native window scan is fast, SMTC gives the timeline, merge both
+    private Boolean nativeUsable = null;
+    private static final long SMTC_POLL_MS = 1500L;
+    private static final long FALLBACK_POLL_MS = 5000L;
+
+    // per-frame layout caches, so text is not measured again every frame
+    private static final java.util.HashMap<String, Integer> WIDTH_CACHE = new java.util.HashMap<>();
+    private String cachedTimeText = "";
+    private long cachedTimePosSecs = Long.MIN_VALUE;
+    private long cachedTimeLenSecs = Long.MIN_VALUE;
+    private String cachedTimeSource = null;
 
     private ScheduledExecutorService scheduler;
 
@@ -79,17 +98,28 @@ public class MediaHud extends ravex.modules.Module {
             coverTexture = null;
         }
         coverId = null;
+        if (appIconTexture != null) {
+            appIconTexture.close();
+            appIconTexture = null;
+        }
+        appIconId = null;
         cachedTitle = "";
         cachedArtist = "";
         cachedSource = "";
+        cachedRawAppId = "";
         cachedPlaying = false;
         cachedPosition = 0;
         cachedLength = 0;
         lastLoadedKey = "";
+        lastAppIconKey = "";
         lastPositionTime = 0;
         lastSourcePos = 0;
         lastSourcePollNanos = 0;
         lastSuccessfulPollTime = 0;
+        cachedTimeText = "";
+        cachedTimePosSecs = Long.MIN_VALUE;
+        cachedTimeLenSecs = Long.MIN_VALUE;
+        cachedTimeSource = null;
     }
 
     private void startPolling() {
@@ -100,7 +130,7 @@ public class MediaHud extends ravex.modules.Module {
             t.setDaemon(true);
             return t;
         });
-        scheduler.scheduleWithFixedDelay(this::pollMedia, 0, 1, TimeUnit.SECONDS);
+        scheduler.scheduleWithFixedDelay(this::pollMedia, 0, 500, TimeUnit.MILLISECONDS);
     }
 
     private void stopPolling() {
@@ -128,62 +158,76 @@ public class MediaHud extends ravex.modules.Module {
     );
 
     private String queryNativeOrFallback() {
-        if (SystemUtility.isWindows()) {
-            String win = SystemUtility.getNowPlaying();
-            if (win != null && !win.isEmpty()) {
-                return win;
-            }
-        }
-        String raw = null;
-        try {
-            raw = nativeGetNowPlaying();
-        } catch (Throwable ignored) {}
-        if (raw != null && !raw.isEmpty() && isNonMediaWindow(raw)) {
-            raw = null;
-        }
-        if (raw == null || raw.isEmpty()) {
-            raw = SystemUtility.getNowPlaying();
-            return raw;
-        }
+        long now = System.currentTimeMillis();
+        String nativeRaw = queryNative();
+        boolean nativeValid = nativeRaw != null && !nativeRaw.isEmpty() && !isNonMediaWindow(nativeRaw);
 
-        String[] parts = raw.split("\\|", 7);
-        if (parts.length < 2) return raw;
-
-        long pos = parts.length >= 6 ? parseLongSafe(parts[5]) : 0;
-        long len = parts.length >= 7 ? parseLongSafe(parts[6]) : 0;
-        String artUrl = parts.length >= 4 ? parts[3].trim() : "";
-        String app = parts.length >= 5 ? parts[4].trim() : "";
-
-        if (pos == 0 && len == 0) {
-            String smtc = "";
+        // SMTC is the only source with a real timeline, poll it fast while something plays
+        boolean playingKnown = nativeValid || (cachedFallback != null && cachedFallback.startsWith("Playing"));
+        long pollInterval = playingKnown ? SMTC_POLL_MS : FALLBACK_POLL_MS;
+        if (now - lastFallbackPoll >= pollInterval) {
+            lastFallbackPoll = now;
             try {
-                smtc = SystemUtility.getNowPlaying();
-            } catch (Throwable ignored) {}
-            if (smtc != null && !smtc.isEmpty()) {
-                String[] sp = smtc.split("\\|", 7);
-                if (sp.length >= 7) {
-                    long sPos = parseLongSafe(sp[5]);
-                    long sLen = parseLongSafe(sp[6]);
-                    if (sPos > 0 || sLen > 0) {
-                        pos = sPos;
-                        len = sLen;
-                    }
-                    if (artUrl.isEmpty() && sp.length >= 4) {
-                        String sArt = sp[3].trim();
-                        if (!sArt.isEmpty()) artUrl = sArt;
-                    }
-                    if (app.isEmpty() && sp.length >= 5) {
-                        String sApp = sp[4].trim();
-                        if (!sApp.isEmpty()) app = sApp;
-                    }
-                }
+                cachedFallback = SystemUtility.getNowPlaying();
+            } catch (Throwable ignored) {
+                cachedFallback = "";
             }
         }
+        String fallback = cachedFallback == null ? "" : cachedFallback;
+        String[] fb = fallback.split("\\|", 8);
 
-        String status = parts[0];
-        String title = parts[1].trim();
-        String artist = parts.length >= 3 ? parts[2].trim() : "";
-        return status + "|" + title + "|" + artist + "|" + artUrl + "|" + app + "|" + pos + "|" + len;
+        if (!nativeValid) {
+            return fallback;
+        }
+
+        String[] n = nativeRaw.split("\\|", 6);
+        String status = n[0];
+        String title = n.length > 1 ? n[1].trim() : "";
+        String artist = n.length > 2 ? n[2].trim() : "";
+        String artUrl = n.length > 3 ? n[3].trim() : "";
+        String app = n.length > 4 ? n[4].trim() : "";
+        String rawApp = n.length > 5 ? n[5].trim() : "";
+        String pos = "0";
+        String len = "0";
+        if (fb.length >= 7) {
+            String fbTitle = fb[1].trim();
+            if (!fbTitle.isEmpty() && titlesMatch(fbTitle, title)) {
+                if (!fb[0].trim().isEmpty()) status = fb[0].trim();
+                pos = fb[5].trim();
+                len = fb[6].trim();
+                if (artist.isEmpty()) artist = fb[2].trim();
+                if (artUrl.isEmpty()) artUrl = fb[3].trim();
+                if (!fb[4].trim().isEmpty()) app = fb[4].trim();
+                if (fb.length >= 8 && !fb[7].trim().isEmpty()) rawApp = fb[7].trim();
+            }
+        }
+        return status + "|" + title + "|" + artist + "|" + artUrl + "|" + app + "|" + pos + "|" + len + "|" + rawApp;
+    }
+
+    private static boolean titlesMatch(String a, String b) {
+        String x = a.toLowerCase(Locale.ROOT).trim();
+        String y = b.toLowerCase(Locale.ROOT).trim();
+        if (x.isEmpty() || y.isEmpty()) return false;
+        return x.contains(y) || y.contains(x);
+    }
+
+    private String queryNative() {
+        if (Boolean.FALSE.equals(nativeUsable)) return null;
+        if (nativeUsable == null) {
+            try {
+                nativeUsable = nativeIsAvailable();
+            } catch (Throwable t) {
+                nativeUsable = Boolean.FALSE;
+                return null;
+            }
+        }
+        if (!nativeUsable) return null;
+        try {
+            return nativeGetNowPlaying();
+        } catch (Throwable t) {
+            nativeUsable = Boolean.FALSE;
+            return null;
+        }
     }
 
     private static boolean isNonMediaWindow(String raw) {
@@ -225,7 +269,7 @@ public class MediaHud extends ravex.modules.Module {
                 return;
             }
 
-            String[] parts = raw.split("\\|", 7);
+            String[] parts = raw.split("\\|", 8);
             if (parts.length < 2) {
                 if (lastSuccessfulPollTime > 0 && System.currentTimeMillis() - lastSuccessfulPollTime < STALE_GRACE_MS) {
                     return;
@@ -240,6 +284,7 @@ public class MediaHud extends ravex.modules.Module {
             String appIcon = parts.length >= 5 ? parts[4].trim() : "";
             long pos = parts.length >= 6 ? parseLongSafe(parts[5]) : 0;
             long len = parts.length >= 7 ? parseLongSafe(parts[6]) : 0;
+            String rawAppId = parts.length >= 8 ? parts[7].trim() : "";
 
             if (title.isEmpty()) {
                 if (lastSuccessfulPollTime > 0 && System.currentTimeMillis() - lastSuccessfulPollTime < STALE_GRACE_MS) {
@@ -256,29 +301,27 @@ public class MediaHud extends ravex.modules.Module {
             }
 
             boolean sameTrack = title.equals(cachedTitle) && artist.equals(cachedArtist);
-            boolean acceptPosition = true;
-            if (sameTrack && nowPlaying && cachedPlaying) {
-                if (pos == 0L && cachedPosition > 0L) {
-                    acceptPosition = false;
-                } else if (lastSourcePollNanos > 0L) {
-                    long elapsed = (sampleNanos - lastSourcePollNanos) / 1000L;
-                    long advance = pos - lastSourcePos;
-                    boolean seekBack = advance < -SEEK_BACK_US;
-                    boolean sourceStalled = !seekBack && advance < elapsed - SOURCE_STALL_TOLERANCE_US;
-                    if (sourceStalled) acceptPosition = false;
+            if (sameTrack && nowPlaying && cachedPlaying && lastPositionTime > 0L) {
+                // keep the displayed clock monotonic, sources often report positions late
+                long extrapolated = cachedPosition + Math.max(0L, (sampleDoneNanos - lastPositionTime) / 1000L);
+                if (pos < extrapolated - 2_000_000L || pos > extrapolated + 2_000_000L) {
+                    cachedPosition = pos;
+                } else {
+                    cachedPosition = Math.max(pos, extrapolated);
                 }
+            } else {
+                cachedPosition = pos;
             }
+            lastPositionTime = sampleDoneNanos;
             lastSourcePos = pos;
             lastSourcePollNanos = sampleNanos;
 
+            String resolvedSource = resolveSourceDisplayName(rawAppId, appIcon);
             cachedTitle = title;
             cachedArtist = artist;
-            cachedSource = appIcon;
+            cachedSource = resolvedSource;
+            cachedRawAppId = rawAppId;
             cachedPlaying = nowPlaying;
-            if (acceptPosition) {
-                cachedPosition = pos;
-                lastPositionTime = sampleDoneNanos;
-            }
             cachedLength = len;
             lastSuccessfulPollTime = System.currentTimeMillis();
 
@@ -292,6 +335,21 @@ public class MediaHud extends ravex.modules.Module {
                             lastLoadedKey = capturedKey;
                         }
                     });
+                }
+            }
+
+            String appKey = rawAppId + "|" + resolvedSource;
+            if (!appKey.equals(lastAppIconKey)) {
+                lastAppIconKey = appKey;
+                if (rawAppId.isEmpty() && appIcon.isEmpty()) {
+                    MinecraftWrapper.getWrapper().execute(this::clearAppIcon);
+                } else {
+                    java.awt.image.BufferedImage iconImg = fetchAppIconImage(rawAppId, appIcon);
+                    if (iconImg != null) {
+                        MinecraftWrapper.getWrapper().execute(() -> registerAppIcon(iconImg));
+                    } else {
+                        MinecraftWrapper.getWrapper().execute(this::clearAppIcon);
+                    }
                 }
             }
         } catch (Throwable t) {
@@ -361,16 +419,138 @@ public class MediaHud extends ravex.modules.Module {
         }
     }
 
+    private String resolveSourceDisplayName(String rawAppId, String appName) {
+        String name = appName == null ? "" : appName.trim();
+        if (SystemUtility.isWindows() && rawAppId != null && !rawAppId.isEmpty()) {
+            boolean looksRaw = name.isEmpty()
+                || name.contains("!")
+                || name.contains("_")
+                || name.contains("-")
+                || name.equalsIgnoreCase("msedge")
+                || name.matches("^[0-9A-Fa-f]{12,}$");
+            if (looksRaw) {
+                try {
+                    String friendly = nativeGetAppDisplayName(rawAppId);
+                    if (friendly != null && !friendly.isEmpty()) {
+                        name = friendly.trim();
+                    }
+                } catch (Throwable ignored) {}
+            }
+        }
+        if (name.equalsIgnoreCase("Microsoft Edge") || name.equalsIgnoreCase("Msedge")) return "Edge";
+        if (name.equalsIgnoreCase("Google Chrome")) return "Chrome";
+        if (name.equalsIgnoreCase("Mozilla Firefox")) return "Firefox";
+        return name;
+    }
+
+    @Nullable
+    private java.awt.image.BufferedImage fetchAppIconImage(String rawAppId, String appName) {
+        try {
+            if (SystemUtility.isWindows()) {
+                byte[] packed = null;
+                try {
+                    packed = nativeGetAppIcon(rawAppId == null ? "" : rawAppId, appName == null ? "" : appName);
+                } catch (Throwable ignored) {}
+                if (packed == null || packed.length < 12) return null;
+                int w = (packed[0] & 0xFF) | ((packed[1] & 0xFF) << 8) | ((packed[2] & 0xFF) << 16) | ((packed[3] & 0xFF) << 24);
+                int h = (packed[4] & 0xFF) | ((packed[5] & 0xFF) << 8) | ((packed[6] & 0xFF) << 16) | ((packed[7] & 0xFF) << 24);
+                if (w <= 0 || h <= 0 || w > 512 || h > 512 || packed.length < 8 + w * h * 4) return null;
+
+                java.awt.image.BufferedImage src = new java.awt.image.BufferedImage(w, h, java.awt.image.BufferedImage.TYPE_INT_ARGB);
+                int off = 8;
+                for (int y = 0; y < h; y++) {
+                    for (int x = 0; x < w; x++) {
+                        int r = packed[off++] & 0xFF;
+                        int g = packed[off++] & 0xFF;
+                        int b = packed[off++] & 0xFF;
+                        int a = packed[off++] & 0xFF;
+                        src.setRGB(x, y, (a << 24) | (r << 16) | (g << 8) | b);
+                    }
+                }
+                return scaleIconCrisp(src, APP_ICON_TEX_SIZE);
+            } else if (appName != null && !appName.isEmpty()) {
+                byte[] png = SystemUtility.getAppIcon(appName);
+                if (png == null || png.length == 0) return null;
+                java.awt.image.BufferedImage src = javax.imageio.ImageIO.read(new ByteArrayInputStream(png));
+                if (src == null) return null;
+                return scaleIconCrisp(src, APP_ICON_TEX_SIZE);
+            }
+        } catch (Throwable ignored) {}
+        return null;
+    }
+
+    private static java.awt.image.BufferedImage scaleIconCrisp(java.awt.image.BufferedImage src, int targetSize) {
+        java.awt.image.BufferedImage cur = src;
+        int w = src.getWidth();
+        int h = src.getHeight();
+        while (w / 2 >= targetSize && h / 2 >= targetSize) {
+            w = Math.max(targetSize, w / 2);
+            h = Math.max(targetSize, h / 2);
+            java.awt.image.BufferedImage next = new java.awt.image.BufferedImage(w, h, java.awt.image.BufferedImage.TYPE_INT_ARGB);
+            java.awt.Graphics2D g = next.createGraphics();
+            g.setRenderingHint(java.awt.RenderingHints.KEY_INTERPOLATION, java.awt.RenderingHints.VALUE_INTERPOLATION_BICUBIC);
+            g.setRenderingHint(java.awt.RenderingHints.KEY_RENDERING, java.awt.RenderingHints.VALUE_RENDER_QUALITY);
+            g.setRenderingHint(java.awt.RenderingHints.KEY_ANTIALIASING, java.awt.RenderingHints.VALUE_ANTIALIAS_ON);
+            g.drawImage(cur, 0, 0, w, h, null);
+            g.dispose();
+            cur = next;
+        }
+        if (w != targetSize || h != targetSize) {
+            java.awt.image.BufferedImage dst = new java.awt.image.BufferedImage(targetSize, targetSize, java.awt.image.BufferedImage.TYPE_INT_ARGB);
+            java.awt.Graphics2D g = dst.createGraphics();
+            g.setRenderingHint(java.awt.RenderingHints.KEY_INTERPOLATION, java.awt.RenderingHints.VALUE_INTERPOLATION_BICUBIC);
+            g.setRenderingHint(java.awt.RenderingHints.KEY_RENDERING, java.awt.RenderingHints.VALUE_RENDER_QUALITY);
+            g.setRenderingHint(java.awt.RenderingHints.KEY_ANTIALIASING, java.awt.RenderingHints.VALUE_ANTIALIAS_ON);
+            g.drawImage(cur, 0, 0, targetSize, targetSize, null);
+            g.dispose();
+            cur = dst;
+        }
+        return cur;
+    }
+
+    private void registerAppIcon(java.awt.image.BufferedImage iconImg) {
+        try {
+            int w = iconImg.getWidth();
+            int h = iconImg.getHeight();
+            NativeImage nativeImg = new NativeImage(w, h, false);
+            for (int y = 0; y < h; y++) {
+                for (int x = 0; x < w; x++) {
+                    nativeImg.setPixel(x, y, iconImg.getRGB(x, y));
+                }
+            }
+            Identifier texId = Identifier.fromNamespaceAndPath("ravex", "media_app_icon");
+            if (appIconTexture != null) appIconTexture.close();
+            appIconTexture = new DynamicTexture(() -> "ravex:media_app_icon", nativeImg);
+            appIconId = texId;
+            MinecraftWrapper.getWrapper().getTextureManager().register(texId, appIconTexture);
+            Render2DUtility.setLinearSampler(appIconTexture);
+        } catch (Throwable t) {
+            clearAppIcon();
+        }
+    }
+
+    private void clearAppIcon() {
+        if (appIconTexture != null) {
+            try { appIconTexture.close(); } catch (Throwable ignored) {}
+            appIconTexture = null;
+        }
+        appIconId = null;
+    }
+
     private void clearCache() {
         cachedTitle = "";
         cachedArtist = "";
         cachedSource = "";
+        cachedRawAppId = "";
         cachedPlaying = false;
         cachedPosition = 0;
         cachedLength = 0;
         lastSuccessfulPollTime = 0;
         lastSourcePos = 0;
         lastSourcePollNanos = 0;
+        lastPositionTime = 0;
+        lastAppIconKey = "";
+        MinecraftWrapper.getWrapper().execute(this::clearAppIcon);
     }
 
     private static long parseLongSafe(String s) {
@@ -381,18 +561,60 @@ public class MediaHud extends ravex.modules.Module {
         long secs = Math.max(0, micros / 1000000);
         long min = secs / 60;
         long sec = secs % 60;
-        return String.format("%d:%02d", min, sec);
+        return sec < 10 ? min + ":0" + sec : min + ":" + sec;
+    }
+
+    // reconstructed only when the visible second or source changes
+    private String buildTimeText(long pos, long len, String source) {
+        long posSecs = pos / 1000000L;
+        long lenSecs = len / 1000000L;
+        String src = source == null ? "" : source;
+        if (posSecs == cachedTimePosSecs && lenSecs == cachedTimeLenSecs && src.equals(cachedTimeSource)) {
+            return cachedTimeText;
+        }
+        String time;
+        if (len > 0) {
+            time = formatTime(pos) + " / " + formatTime(len);
+        } else if (pos > 0) {
+            time = formatTime(pos);
+        } else {
+            time = "";
+        }
+        if (!src.isEmpty()) {
+            time = time.isEmpty() ? src : src + " \u2022 " + time;
+        }
+        cachedTimePosSecs = posSecs;
+        cachedTimeLenSecs = lenSecs;
+        cachedTimeSource = src;
+        cachedTimeText = time;
+        return time;
+    }
+
+    private static int widthCacheFontHeight = -1;
+
+    private static int cachedTextWidth(String text) {
+        int fh = HudRendererUtility.fontHeight();
+        if (fh != widthCacheFontHeight) {
+            WIDTH_CACHE.clear();
+            widthCacheFontHeight = fh;
+        }
+        Integer cached = WIDTH_CACHE.get(text);
+        if (cached != null) return cached;
+        int width = HudRendererUtility.textWidth(text);
+        if (WIDTH_CACHE.size() > 64) WIDTH_CACHE.clear();
+        WIDTH_CACHE.put(text, width);
+        return width;
     }
 
     private static void drawScrollingText(GuiGraphics graphics, String text, int x, int y, int maxWidth, int color, boolean shadow) {
-        int textW = HudRendererUtility.textWidth(text);
+        int textW = cachedTextWidth(text);
         if (textW <= maxWidth) {
             HudRendererUtility.drawText(graphics, text, x, y, color, shadow);
             return;
         }
 
         String extended = text + "      ";
-        int extW = HudRendererUtility.textWidth(extended);
+        int extW = cachedTextWidth(extended);
         double speed = 20.0;
         double timeSecs = System.currentTimeMillis() / 1000.0;
         int scrollX = (int) ((timeSecs * speed) % extW);
@@ -450,9 +672,9 @@ public class MediaHud extends ravex.modules.Module {
         setWidth(pw);
         setHeight(ph);
 
-        if (playing && len > 0 && !inEditor) {
-            long elapsed = (System.nanoTime() - lastPositionTime) / 1000;
-            pos = Math.min(pos + elapsed, len);
+        if (playing && len > 0 && !inEditor && lastPositionTime > 0L) {
+            long elapsed = Math.max(0L, (System.nanoTime() - lastPositionTime) / 1000);
+            pos = Math.min(cachedPosition + elapsed, len);
         }
         displayPosition = pos;
 
@@ -474,23 +696,32 @@ public class MediaHud extends ravex.modules.Module {
             Render2DUtility.drawRound(graphics, bx + 21, by + 21, 4, 4, 2, 0xFF0A0A12);
         }
 
+        // Source app icon badge at bottom-right of cover art (only shown when real app icon is available)
+        if (appIconTexture != null && appIconId != null && !cachedTitle.isEmpty()) {
+            int badgeSize = 15;
+            int iconDrawSize = 11;
+            int badgeX = bx + 5 + 36 - badgeSize + 1;
+            int badgeY = by + 5 + 36 - badgeSize + 1;
+            int badgeAlpha = Math.round(230 * trackFade);
+            int borderAlpha = Math.round(52 * trackFade);
+            Render2DUtility.drawRound(graphics, badgeX, badgeY, badgeSize, badgeSize, 4,
+                ColorUtility.withAlpha(0xFF0B0E16, badgeAlpha));
+            Render2DUtility.drawSmoothRoundOutline(graphics, badgeX, badgeY, badgeSize, badgeSize, 4, 1,
+                ColorUtility.withAlpha(0xFFFFFFFF, borderAlpha));
+            graphics.blit(net.minecraft.client.renderer.RenderPipelines.GUI_TEXTURED, appIconId,
+                badgeX + 2, badgeY + 2, 0.0F, 0.0F,
+                iconDrawSize, iconDrawSize,
+                APP_ICON_TEX_SIZE, APP_ICON_TEX_SIZE, APP_ICON_TEX_SIZE, APP_ICON_TEX_SIZE,
+                (trackAlpha << 24) | 0x00FFFFFF);
+        }
+
         int textX = bx + 48;
         int maxTextWidth = pw - 48 - 6;
 
         String titleStr = (playing ? "\u25B6 " : "\u23F8 ") + title;
         String artistStr = (!artist.isEmpty()) ? artist : "";
         // real time when known, no useless 0:00 / 0:00
-        String timeStr;
-        if (len > 0) {
-            timeStr = formatTime(pos) + " / " + formatTime(len);
-        } else if (pos > 0) {
-            timeStr = formatTime(pos);
-        } else {
-            timeStr = "";
-        }
-        if (!source.isEmpty()) {
-            timeStr = timeStr.isEmpty() ? source : source + " \u2022 " + timeStr;
-        }
+        String timeStr = buildTimeText(pos, len, source);
 
         int titleColor = ColorUtility.withAlpha(playing ? 0xFFE0E0FF : 0xFF8080A0, trackAlpha);
         int artistColor = ColorUtility.withAlpha(0xFFA0A0BA, trackAlpha);
@@ -501,7 +732,7 @@ public class MediaHud extends ravex.modules.Module {
             drawScrollingText(graphics, artistStr, textX, by + 17, maxTextWidth, artistColor, false);
             if (timeStr.isEmpty()) {
                 // nothing to show, skip the row
-            } else if (HudRendererUtility.textWidth(timeStr) > maxTextWidth) {
+            } else if (cachedTextWidth(timeStr) > maxTextWidth) {
                 drawScrollingText(graphics, timeStr, textX, by + 29, maxTextWidth, timeColor, false);
             } else {
                 HudRendererUtility.drawText(graphics, timeStr, textX, by + 29, timeColor, false);
@@ -509,7 +740,7 @@ public class MediaHud extends ravex.modules.Module {
         } else {
             drawScrollingText(graphics, titleStr, textX, by + (timeStr.isEmpty() ? 14 : 9), maxTextWidth, titleColor, true);
             if (!timeStr.isEmpty()) {
-                if (HudRendererUtility.textWidth(timeStr) > maxTextWidth) {
+                if (cachedTextWidth(timeStr) > maxTextWidth) {
                     drawScrollingText(graphics, timeStr, textX, by + 24, maxTextWidth, timeColor, false);
                 } else {
                     HudRendererUtility.drawText(graphics, timeStr, textX, by + 24, timeColor, false);

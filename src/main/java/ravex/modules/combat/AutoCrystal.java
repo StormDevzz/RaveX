@@ -110,7 +110,7 @@ public class AutoCrystal {
     @Parameter(name = "SwapNoGap")
     public boolean swapNoGap = true;
     @Parameter(name = "SwapInventory")
-    public boolean swapInventory = false;
+    public boolean swapInventory = true;
     @Parameter(name = "BGBlockScanner")
     public boolean bgBlockScanner = true;
     @Parameter(name = "Suicide")
@@ -991,13 +991,43 @@ public class AutoCrystal {
         lastBreakId = packet.getId();
     }
 
+    private net.minecraft.world.entity.Entity espLastTarget = null;
+    private float espAppear = 0f;
+    private long espLastNanos = 0L;
+
     public void render(Matrix4f modelViewMatrix, Camera camera, float tickDelta) {
         if (!targetEsp) return;
         var mc = MinecraftWrapper.getWrapper();
         if (mc.getPlayer() == null) return;
 
-        var target = currentTarget;
-        if (target == null || EntityUtility.isDead(target)) return;
+        long now = System.nanoTime();
+        float dt = espLastNanos == 0L ? (1f / 60f) : Math.min(0.05f, (now - espLastNanos) / 1_000_000_000f);
+        espLastNanos = now;
+
+        var activeTarget = (currentTarget != null && !EntityUtility.isDead(currentTarget)) ? currentTarget : null;
+        if (activeTarget != null) {
+            if (espLastTarget != activeTarget) {
+                espLastTarget = activeTarget;
+                espAppear = 0f;
+            }
+            espAppear += (1f - espAppear) * (1f - (float) Math.exp(-dt * 14f));
+            if (espAppear > 0.995f) espAppear = 1f;
+        } else {
+            espAppear += (0f - espAppear) * (1f - (float) Math.exp(-dt * 16f));
+            if (espAppear < 0.015f) {
+                espAppear = 0f;
+                espLastTarget = null;
+                return;
+            }
+        }
+
+        var target = espLastTarget;
+        if (target == null || target.isRemoved()) {
+            espLastTarget = null;
+            espAppear = 0f;
+            return;
+        }
+        float easedAppear = espAppear * espAppear * (3f - 2f * espAppear);
 
         if (targetEspMode.equals("RaveXV1")) {
             float progressVal = prevScanProgress + (scanProgress - prevScanProgress) * tickDelta;
@@ -1009,7 +1039,8 @@ public class AutoCrystal {
                 targetEspColor,
                 progressVal,
                 rotation,
-                tickDelta
+                tickDelta,
+                easedAppear
             );
         } else if (targetEspMode.equals("Circle")) {
             Render3DUtility.renderCircleESP(
@@ -1019,7 +1050,8 @@ public class AutoCrystal {
                 targetEspColor,
                 circleStep,
                 prevCircleStep,
-                tickDelta
+                tickDelta,
+                easedAppear
             );
         } else if (targetEspMode.equals("Square")) {
             float squareRot = prevSquareAngle + (squareAngle - prevSquareAngle) * tickDelta;
@@ -1029,7 +1061,8 @@ public class AutoCrystal {
                 target,
                 targetEspColor,
                 squareRot,
-                tickDelta
+                tickDelta,
+                easedAppear
             );
         }
     }

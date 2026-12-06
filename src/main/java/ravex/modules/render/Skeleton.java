@@ -15,11 +15,9 @@ public class Skeleton {
     @Parameter(name = "Color", color = true)
     public int color = 0xFF40A9F8;
     @Parameter(name = "LineWidth", min = 0.5, max = 3.0, step = 0.1)
-    public double lineWidth = 1.0;
+    public double lineWidth = 3.0;
     @Parameter(name = "ThroughWalls")
     public boolean throughWalls = true;
-    @Parameter(name = "Glow")
-    public boolean glow = false;
     @Parameter(name = "Dick")
     public boolean dick = false;
     @Parameter(name = "Players")
@@ -28,13 +26,11 @@ public class Skeleton {
         final int color;
         final float width;
         final boolean throughWalls;
-        final boolean glow;
         final java.util.List<float[]> segments;
-        FrameJob(int color, float width, boolean throughWalls, boolean glow, java.util.List<float[]> segments) {
+        FrameJob(int color, float width, boolean throughWalls, java.util.List<float[]> segments) {
             this.color = color;
             this.width = width;
             this.throughWalls = throughWalls;
-            this.glow = glow;
             this.segments = segments;
         }
     }
@@ -44,7 +40,7 @@ public class Skeleton {
         frameJobs.clear();
     }
 
-    public static boolean collectSegments(int entityId, java.util.List<float[]> modelSegments, Matrix4f rootMatrix, int colorVal, float lineWidth, boolean throughWalls, boolean glow) {
+    public static boolean collectSegments(int entityId, java.util.List<float[]> modelSegments, Matrix4f rootMatrix, int colorVal, float lineWidth, boolean throughWalls) {
         if (frameJobs.containsKey(entityId)) return false;
         java.util.List<float[]> world = new java.util.ArrayList<>(modelSegments.size());
         for (float[] seg : modelSegments) {
@@ -57,7 +53,7 @@ public class Skeleton {
                 rootMatrix.m02() * seg[3] + rootMatrix.m12() * seg[4] + rootMatrix.m22() * seg[5] + rootMatrix.m32()
             });
         }
-        frameJobs.put(entityId, new FrameJob(colorVal, lineWidth, throughWalls, glow, world));
+        frameJobs.put(entityId, new FrameJob(colorVal, lineWidth, throughWalls, world));
         return true;
     }
 
@@ -76,9 +72,6 @@ public class Skeleton {
                 pts.get(0).set(seg[0], seg[1], seg[2]);
                 pts.get(1).set(seg[3], seg[4], seg[5]);
                 Render3DUtility.batchLineStrip(modelViewMatrix, pts, r, g, bl, al, job.width, job.throughWalls);
-                if (job.glow) {
-                    Render3DUtility.batchLineAdditive(modelViewMatrix, pts, r, g, bl, al * 0.35f, job.width * 2.5f, job.throughWalls);
-                }
             }
         }
     }
@@ -125,7 +118,7 @@ public class Skeleton {
     private static void seg(java.util.List<float[]> out, float x1, float y1, float z1, float x2, float y2, float z2) {
         out.add(new float[]{x1, y1, z1, x2, y2, z2});
     }
-    public static void drawHumanoid(PoseStack poseStack, HumanoidModel<?> model, int entityId, int colorVal, float lineWidth, boolean throughWalls, boolean dick, boolean glow) {
+    public static void drawHumanoid(PoseStack poseStack, HumanoidModel<?> model, int entityId, int colorVal, float lineWidth, boolean throughWalls, boolean dick) {
         float scale = 0.0625f;
         float[] head = part(model.head);
         float[] armL = part(model.leftArm);
@@ -181,7 +174,7 @@ public class Skeleton {
             float tipZ = midHipZ + fz;
             seg(segments, midHipX, midHipY, midHipZ, tipX, midHipY, tipZ);
         }
-        collectSegments(entityId, segments, new Matrix4f(poseStack.last().pose()), colorVal, lineWidth, throughWalls, glow);
+        collectSegments(entityId, segments, new Matrix4f(poseStack.last().pose()), colorVal, lineWidth, throughWalls);
     }
     private static org.joml.Vector3f rotatedLimb(float[] p, float px, float py, float pz, float len) {
         org.joml.Vector3f v = new org.joml.Vector3f(0, len, 0);

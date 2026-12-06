@@ -101,11 +101,39 @@ public abstract class MixinSpeed {
         LocalPlayer player = (LocalPlayer)(Object)this;
         if (player.horizontalCollision || player.isFallFlying()) return;
 
-        String mode = Modules.get(Speed.class).mode;
-        double baseSpeed = Modules.get(Speed.class).speed;
-        double globalLimit = Modules.get(Speed.class).speedLimit;
+        Speed spdMod = Modules.get(Speed.class);
+        String mode = spdMod.mode;
+        double baseSpeed = spdMod.speed;
+        double globalLimit = spdMod.speedLimit;
 
         Vec3 motion = player.getDeltaMovement();
+
+        if (player.isInWater()) {
+            if (!spdMod.inWater) return;
+            float forward = getForward();
+            float strafe = getStrafe();
+            if (forward == 0 && strafe == 0) return;
+
+            double ws = spdMod.waterSpeed;
+            double targetSpd = 0.34 * ws;
+            if (PotionUtility.hasSpeed(player)) {
+                int amp = PotionUtility.getSpeedAmplifier(player);
+                targetSpd *= 1.0 + 0.15 * (amp + 1);
+            }
+            if (PotionUtility.hasSlowness(player)) {
+                int amp = PotionUtility.getSlownessAmplifier(player);
+                targetSpd /= 1.0 + 0.15 * (amp + 1);
+            }
+            double[] dir = transformStrafe(player, targetSpd, forward, strafe);
+            double vy = motion.y;
+            if (isJumping()) {
+                vy = Math.max(vy, 0.12 * Math.min(2.0, ws));
+            } else if (player.isShiftKeyDown()) {
+                vy = Math.min(vy, -0.14 * Math.min(2.0, ws));
+            }
+            player.setDeltaMovement(dir[0], vy, dir[1]);
+            return;
+        }
 
         switch (mode) {
             case "Vanilla" -> {

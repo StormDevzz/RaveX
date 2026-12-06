@@ -21,6 +21,24 @@ cd RaveX
 
 The output JAR will be in `build/libs/`.
 
+### Testing
+
+Unit tests use **JUnit 5** and live in `src/test/java/` (mirroring the `ravex.*` package layout). Run them with:
+
+```bash
+./gradlew test
+```
+
+The first run downloads JUnit from Maven Central, so it needs an internet connection; afterwards `./gradlew test --offline` works. Tests are also executed automatically as part of `./gradlew build` (via the `check` task).
+
+When adding a new utility or fixing a bug in pure logic (math, color, parsing), add a focused test next to it. Tests must not require a running Minecraft instance - keep them free of `Minecraft.getInstance()` and other client-only APIs so they run headless.
+
+To run a single test class:
+
+```bash
+./gradlew test --tests "ravex.utility.render.ColorUtilityTest"
+```
+
 ## Project Structure
 
 ```
@@ -101,7 +119,7 @@ language dropdown is populated automatically from every discovered file.
    git checkout -b feature/your-feature-name
    ```
 3. Make your changes
-4. Test your changes by building: `./gradlew build`
+4. Test your changes: `./gradlew test` (and `./gradlew build` for the full JAR + natives)
 5. Commit with a clear message describing what changed and why
 
 ### Commit Messages
@@ -129,7 +147,7 @@ language dropdown is populated automatically from every discovered file.
 
 ## Pull Request Process
 
-1. Ensure your code builds without errors: `./gradlew build`
+1. Ensure your code builds and tests pass: `./gradlew build` (runs `test` via `check`)
 2. Verify your changes don't break existing functionality
 3. Open a pull request against `main`
 4. Provide a clear description of what your PR does and why

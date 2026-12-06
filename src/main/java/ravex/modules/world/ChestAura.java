@@ -18,9 +18,9 @@ public class ChestAura {
     public boolean render = true;
     @Parameter(name = "Color", color = true, visible = "render")
     public int highlightColor = 0xFF40A9F8;
-    @Parameter(name = "FadeDuration", min = 0.1, max = 3.0, step = 0.1)
+    @Parameter(name = "FadeDuration", min = 0.1, max = 3.0, step = 0.1, visible = "render")
     public double fadeSpeed = 1.0;
-    @Parameter(name = "Filled")
+    @Parameter(name = "Filled", visible = "render")
     public boolean filled = true;
     @Parameter(name = "Swap", modes = {"None", "Normal", "Silent"})
     public String swapMode = "Silent";

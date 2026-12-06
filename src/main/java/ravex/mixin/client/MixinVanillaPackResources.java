@@ -58,12 +58,45 @@ public class MixinVanillaPackResources {
         throw new java.io.FileNotFoundException("Resource not found: " + path);
     }
 
+    private static final String[][] RAVEX_TEXT_SHADERS = {
+        {"shaders/core/rendertype_text_intensity.fsh", "/assets/ravex/shaders/core/ravex_text_intensity.fsh"},
+        {"shaders/core/rendertype_text_intensity_see_through.fsh", "/assets/ravex/shaders/core/ravex_text_intensity_see_through.fsh"}
+    };
+
     @Inject(method = "getResource", at = @At("HEAD"), cancellable = true)
     private void onGetResource(PackType type, Identifier id, CallbackInfoReturnable<IoSupplier<InputStream>> cir) {
         if (type == PackType.CLIENT_RESOURCES && "ravex".equals(id.getNamespace())) {
             String path = "/assets/ravex/" + id.getPath();
             IoSupplier<InputStream> supplier = () -> getResourceStream(path, id.getPath());
             cir.setReturnValue(supplier);
+            return;
+        }
+        if (type == PackType.CLIENT_RESOURCES && "minecraft".equals(id.getNamespace())) {
+            String p = id.getPath();
+            for (String[] pair : RAVEX_TEXT_SHADERS) {
+                if (pair[0].equals(p)) {
+                    String resPath = pair[1];
+                    if (MixinVanillaPackResources.class.getResource(resPath) != null) {
+                        cir.setReturnValue(() -> getResourceStream(resPath, pair[0]));
+                    }
+                    return;
+                }
+            }
+        }
+    }
+
+    @Inject(method = "listResources", at = @At("TAIL"))
+    private void onListResourcesTail(PackType type, String namespace, String path, PackResources.ResourceOutput output, CallbackInfo ci) {
+        if (type == PackType.CLIENT_RESOURCES && "minecraft".equals(namespace) && path != null && path.startsWith("shaders")) {
+            for (String[] pair : RAVEX_TEXT_SHADERS) {
+                if (pair[0].startsWith(path)) {
+                    String resPath = pair[1];
+                    if (MixinVanillaPackResources.class.getResource(resPath) != null) {
+                        Identifier id = Identifier.fromNamespaceAndPath("minecraft", pair[0]);
+                        output.accept(id, () -> getResourceStream(resPath, pair[0]));
+                    }
+                }
+            }
         }
     }
 
@@ -83,6 +116,8 @@ public class MixinVanillaPackResources {
                 "natives/libravex_loader.so",
                 "shaders/poisoncloud.custom.frag",
                 "shaders/custom.frag",
+                "shaders/core/ravex_glass_hand.vsh",
+                "shaders/core/ravex_glass_hand.fsh",
                 "sounds.json",
                 "sounds/disable.ogg",
                 "sounds/enable.ogg",
@@ -101,6 +136,14 @@ public class MixinVanillaPackResources {
                 "sounds/done.ogg",
                 "sounds/onboarding_done.ogg",
                 "sounds/no_settings.ogg",
+                "sounds/kill/firstblood.ogg",
+                "sounds/kill/doublekill.ogg",
+                "sounds/kill/triplekill.ogg",
+                "sounds/kill/ultrakill.ogg",
+                "sounds/kill/monsterkill.ogg",
+                "sounds/kill/rampage.ogg",
+                "sounds/kill/godlike.ogg",
+                "sounds/kill/headshot.ogg",
                 "textures/skull.png"
             };
 

@@ -24,6 +24,7 @@ public static final List<net.minecraft.core.BlockPos> surroundBlocks = new Array
     public static float renderG = 0.8f;
     public static float renderB = 1.0f;
     public static net.minecraft.world.phys.Vec3 animatedCenter = null;
+    public static long lastPlacedMs = 0L;
     @Parameter(name = "Mode", modes = {"Full", "AntiFace", "Extra"})
     public String mode = "Full";
     @Parameter(name = "AutoCenter")
@@ -32,7 +33,7 @@ public static final List<net.minecraft.core.BlockPos> surroundBlocks = new Array
     public boolean autoDisable = true;
     @Parameter(name = "Render")
     public boolean render = true;
-    @Parameter(name = "Animate")
+    @Parameter(name = "Animate", visible = "render")
     public boolean animate = true;
     @Parameter(name = "Color", color = true, visible = "render")
     public int color = 0xFF33AAFF;
@@ -54,10 +55,13 @@ public static final List<net.minecraft.core.BlockPos> surroundBlocks = new Array
     private long lastPlaceTime = 0;
     private boolean placed = false;
     public void onEnable() {
-        surroundBlocks.clear();
-        renderAlpha = 0.0f;
-        renderSize = 0.0;
-        animatedCenter = null;
+        var mc = MinecraftWrapper.getWrapper();
+        synchronized (surroundBlocks) {
+            surroundBlocks.clear();
+            if (mc.getPlayer() != null) {
+                surroundBlocks.addAll(computeTargets(mc.getPlayer()));
+            }
+        }
         placed = false;
         lastPlaceTime = 0;
         fadeAnim.reset();
@@ -65,15 +69,17 @@ public static final List<net.minecraft.core.BlockPos> surroundBlocks = new Array
         slideAnim.reset();
     }
     public void onDisable() {
-        surroundBlocks.clear();
-        renderAlpha = 0.0f;
-        renderSize = 0.0;
+        synchronized (surroundBlocks) {
+            surroundBlocks.clear();
+        }
         animatedCenter = null;
     }
     public void onTick() {
         var mc = MinecraftWrapper.getWrapper();
         if (mc.getPlayer() == null || mc.getLevel() == null) {
-            surroundBlocks.clear();
+            synchronized (surroundBlocks) {
+                surroundBlocks.clear();
+            }
             renderAlpha = fadeAnim.updateFloat(false, 0.2f);
             renderSize = sizeAnim.update(false, 0.15);
             return;
@@ -104,46 +110,7 @@ public static final List<net.minecraft.core.BlockPos> surroundBlocks = new Array
             mc.getPlayer().setPos(center[0], center[1], center[2]);
             NetworkUtility.sendMoveRelative(center[0], center[1], center[2], mc.getPlayer().onGround(), false);
         }
-        net.minecraft.core.BlockPos playerPos = mc.getPlayer().blockPosition();
-        int blockSlot = findBlockSlot(mc.getPlayer());
-        if (blockSlot == -1) {
-            surroundBlocks.clear();
-            renderAlpha = fadeAnim.updateFloat(false, 0.2f);
-            return;
-        }
-        List<net.minecraft.core.BlockPos> targets = new ArrayList<>();
-        String m = mode;
-        switch (m) {
-            case "Full" -> {
-                targets.add(playerPos.north());
-                targets.add(playerPos.south());
-                targets.add(playerPos.east());
-                targets.add(playerPos.west());
-                targets.add(playerPos.north().east());
-                targets.add(playerPos.north().west());
-                targets.add(playerPos.south().east());
-                targets.add(playerPos.south().west());
-            }
-            case "AntiFace" -> {
-                net.minecraft.core.Direction facing = mc.getPlayer().getDirection();
-                targets.add(playerPos.relative(facing.getClockWise()));
-                targets.add(playerPos.relative(facing.getCounterClockWise()));
-                targets.add(playerPos.relative(facing.getOpposite()));
-                targets.add(playerPos.relative(facing.getOpposite()).relative(facing.getClockWise()));
-                targets.add(playerPos.relative(facing.getOpposite()).relative(facing.getCounterClockWise()));
-            }
-            case "Extra" -> {
-                targets.add(playerPos.north());
-                targets.add(playerPos.south());
-                targets.add(playerPos.east());
-                targets.add(playerPos.west());
-                targets.add(playerPos.north().east());
-                targets.add(playerPos.north().west());
-                targets.add(playerPos.south().east());
-                targets.add(playerPos.south().west());
-                targets.add(playerPos.above());
-            }
-        }
+        List<net.minecraft.core.BlockPos> targets = computeTargets(mc.getPlayer());
         List<net.minecraft.core.BlockPos> toPlace = new ArrayList<>();
         for (net.minecraft.core.BlockPos target : targets) {
             if (isReplaceable(target)) {
@@ -161,19 +128,22 @@ public static final List<net.minecraft.core.BlockPos> surroundBlocks = new Array
                 }
             }
         }
-        surroundBlocks.clear();
-        surroundBlocks.addAll(toPlace);
+        List<net.minecraft.core.BlockPos> visualBlocks = !toPlace.isEmpty() ? toPlace : targets;
+        synchronized (surroundBlocks) {
+            surroundBlocks.clear();
+            surroundBlocks.addAll(visualBlocks);
+        }
         if (render) {
             int c = color;
             renderR = ((c >> 16) & 0xFF) / 255.0f;
             renderG = ((c >> 8) & 0xFF) / 255.0f;
             renderB = (c & 0xFF) / 255.0f;
-            renderAlpha = fadeAnim.updateFloat(!toPlace.isEmpty(), 0.2f);
-            renderSize = sizeAnim.update(!toPlace.isEmpty(), 0.15);
-            if (animate && !toPlace.isEmpty()) {
-                double avgX = toPlace.stream().mapToDouble(b -> b.getX() + 0.5).average().orElse(0);
-                double avgY = toPlace.stream().mapToDouble(b -> b.getY() + 0.5).average().orElse(0);
-                double avgZ = toPlace.stream().mapToDouble(b -> b.getZ() + 0.5).average().orElse(0);
+            renderAlpha = fadeAnim.updateFloat(!visualBlocks.isEmpty(), 0.2f);
+            renderSize = sizeAnim.update(!visualBlocks.isEmpty(), 0.15);
+            if (animate && !visualBlocks.isEmpty()) {
+                double avgX = visualBlocks.stream().mapToDouble(b -> b.getX() + 0.5).average().orElse(0);
+                double avgY = visualBlocks.stream().mapToDouble(b -> b.getY() + 0.5).average().orElse(0);
+                double avgZ = visualBlocks.stream().mapToDouble(b -> b.getZ() + 0.5).average().orElse(0);
                 animatedCenter = slideAnim.update(avgX, avgY, avgZ, 0.2);
             } else {
                 animatedCenter = null;
@@ -182,6 +152,10 @@ public static final List<net.minecraft.core.BlockPos> surroundBlocks = new Array
             renderAlpha = 0.0f;
             renderSize = 0.0;
             animatedCenter = null;
+        }
+        int blockSlot = findBlockSlot(mc.getPlayer());
+        if (blockSlot == -1) {
+            return;
         }
         if (toPlace.isEmpty()) {
             if (autoDisable && placed) {
@@ -212,10 +186,48 @@ public static final List<net.minecraft.core.BlockPos> surroundBlocks = new Array
             mc.getGameMode().useItemOn(mc.getPlayer(), net.minecraft.world.InteractionHand.MAIN_HAND, blockHit);
             SwingUtility.swing(mc.getPlayer(), net.minecraft.world.InteractionHand.MAIN_HAND);
             placed = true;
+            lastPlacedMs = now;
         }
         if (prevSlot != blockSlot) {
             InventoryUtility.selectSlot(mc.getPlayer(), prevSlot);
         }
+    }
+    private List<net.minecraft.core.BlockPos> computeTargets(net.minecraft.client.player.LocalPlayer player) {
+        net.minecraft.core.BlockPos playerPos = player.blockPosition();
+        List<net.minecraft.core.BlockPos> targets = new ArrayList<>();
+        String m = mode;
+        switch (m) {
+            case "Full" -> {
+                targets.add(playerPos.north());
+                targets.add(playerPos.south());
+                targets.add(playerPos.east());
+                targets.add(playerPos.west());
+                targets.add(playerPos.north().east());
+                targets.add(playerPos.north().west());
+                targets.add(playerPos.south().east());
+                targets.add(playerPos.south().west());
+            }
+            case "AntiFace" -> {
+                net.minecraft.core.Direction facing = player.getDirection();
+                targets.add(playerPos.relative(facing.getClockWise()));
+                targets.add(playerPos.relative(facing.getCounterClockWise()));
+                targets.add(playerPos.relative(facing.getOpposite()));
+                targets.add(playerPos.relative(facing.getOpposite()).relative(facing.getClockWise()));
+                targets.add(playerPos.relative(facing.getOpposite()).relative(facing.getCounterClockWise()));
+            }
+            case "Extra" -> {
+                targets.add(playerPos.north());
+                targets.add(playerPos.south());
+                targets.add(playerPos.east());
+                targets.add(playerPos.west());
+                targets.add(playerPos.north().east());
+                targets.add(playerPos.north().west());
+                targets.add(playerPos.south().east());
+                targets.add(playerPos.south().west());
+                targets.add(playerPos.above());
+            }
+        }
+        return targets;
     }
     private boolean isReplaceable(net.minecraft.core.BlockPos pos) {
         var mc = MinecraftWrapper.getWrapper();

@@ -54,6 +54,35 @@ public class MixinGameRenderer {
         cir.setReturnValue(zoom.applyFov(cir.getReturnValue(), bl));
     }
 
+    @Inject(method = "render", at = @At("HEAD"))
+    private void onGameRenderHead(net.minecraft.client.DeltaTracker deltaTracker, boolean tick, CallbackInfo ci) {
+        ravex.utility.render.KawaseBlur.onFrameStart();
+    }
+
+    @Inject(method = "processBlurEffect", at = @At("HEAD"), cancellable = true)
+    private void ravex$captureMenuAcrylicBackdrop(CallbackInfo ci) {
+        if (ravex.utility.render.KawaseBlur.executeMenuBackdropCapture()) {
+            ci.cancel();
+        }
+    }
+
+    @Inject(
+        method = "renderItemInHand",
+        at = @At(
+            value = "INVOKE",
+            target = "Lnet/minecraft/client/renderer/ItemInHandRenderer;renderHandsWithItems(FLcom/mojang/blaze3d/vertex/PoseStack;Lnet/minecraft/client/renderer/SubmitNodeCollector;Lnet/minecraft/client/player/LocalPlayer;I)V",
+            shift = At.Shift.BEFORE
+        )
+    )
+    private void ravex$prepareGlassHandBackdrop(CallbackInfo ci) {
+        if (Modules.enabled(ravex.modules.render.Shaders.class)) {
+            ravex.modules.render.Shaders shaders = Modules.get(ravex.modules.render.Shaders.class);
+            if (shaders != null && shaders.isGlassMode() && (shaders.hand || shaders.items)) {
+                ravex.utility.shaders.GlassHandType.prepareFrame();
+            }
+        }
+    }
+
     @Inject(
         method = "renderItemInHand",
         at = @At(

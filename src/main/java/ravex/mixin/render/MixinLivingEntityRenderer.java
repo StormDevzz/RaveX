@@ -119,7 +119,8 @@ public class MixinLivingEntityRenderer {
         at = @At("HEAD")
     )
     private void onSubmitHead(LivingEntityRenderState state, PoseStack poseStack, SubmitNodeCollector collector, CameraRenderState cameraState, CallbackInfo ci) {
-        boolean isPlayer = state.getClass().getSimpleName().contains("Player");
+        boolean isPlayer = state instanceof net.minecraft.client.renderer.entity.state.AvatarRenderState
+            && !((ravex.utility.render.CorpseRenderStateUtility) (Object) state).isRavexLogoutSpot();
         if (isPlayer) {
             Shaders.RENDERING_PLAYER.set(true);
         }
@@ -136,7 +137,8 @@ public class MixinLivingEntityRenderer {
         at = @At("RETURN")
     )
     private void onSubmitReturn(LivingEntityRenderState state, PoseStack poseStack, SubmitNodeCollector collector, CameraRenderState cameraState, CallbackInfo ci) {
-        boolean isPlayer = state.getClass().getSimpleName().contains("Player");
+        boolean isPlayer = state instanceof net.minecraft.client.renderer.entity.state.AvatarRenderState
+            && !((ravex.utility.render.CorpseRenderStateUtility) (Object) state).isRavexLogoutSpot();
         if (isPlayer) {
             Shaders.RENDERING_PLAYER.set(false);
         }

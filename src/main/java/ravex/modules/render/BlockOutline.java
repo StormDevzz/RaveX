@@ -18,6 +18,8 @@ public class BlockOutline {
     public double thickness = 1.0;
     @Parameter(name = "RightBias", min = 0.0, max = 2.0, step = 0.1)
     public double rightBias = 0.6;
+    @Parameter(name = "Shader")
+    public boolean shader = false;
 
     public static boolean vanillaOutlineEnabled = true;
 

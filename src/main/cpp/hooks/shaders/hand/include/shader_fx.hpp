@@ -31,13 +31,6 @@ struct Result {
     float glow = 0.0f;
 };
 
-struct Raw {
-    float r = 1.0f, g = 1.0f, b = 1.0f;
-    float blend = 1.0f;
-    float offsetX = 0.0f, offsetY = 0.0f, offsetZ = 0.0f;
-    float glow = 0.0f;
-};
-
 inline float clamp01(float v) {
     return v < 0.0f ? 0.0f : (v > 1.0f ? 1.0f : v);
 }
@@ -47,47 +40,9 @@ inline int toByte(float v) {
     return b < 0 ? 0 : (b > 255 ? 255 : b);
 }
 
-inline Raw fireAura(float x, float y, float z, float nx, float ny, float nz, float time) {
-    float noise = perlinNoise(x * 2.0f, y * 2.0f - time * 3.5f, z * 2.0f);
-    float factor = (noise + 1.0f) * 0.5f;
-    Raw out;
-    out.r = 1.0f;
-    out.g = factor * 0.7f;
-    out.b = factor * factor * 0.2f;
-    out.glow = factor * 0.3f;
-    out.offsetX = nx * 0.05f * factor;
-    out.offsetY = ny * 0.05f * factor;
-    out.offsetZ = nz * 0.05f * factor;
-    return out;
-}
-
-inline Raw energyGlow(float y, float nx, float ny, float nz, float time) {
-    float val = std::sin(y * 3.0f - time * 3.0f) * 0.5f + 0.5f;
-    Raw out;
-    out.r = 0.0f;
-    out.g = 0.7f + val * 0.3f;
-    out.b = 1.0f;
-    out.glow = val * 0.4f;
-    out.offsetX = nx * 0.02f * val;
-    out.offsetY = ny * 0.02f * val;
-    out.offsetZ = nz * 0.02f * val;
-    return out;
-}
-
-inline Raw chroma(float x, float y, float z, float time) {
-    float hue = (x + y + z) * 0.5f + time * 2.0f;
-    hue -= std::floor(hue);
-    ColorRGB c = hsbToRgb({hue, 0.85f, 1.0f});
-    Raw out;
-    out.r = c.r;
-    out.g = c.g;
-    out.b = c.b;
-    return out;
-}
-
 inline Result process(const Context& ctx, float x, float y, float z,
                       float nx, float ny, float nz, float u, float v) {
-    (void)u; (void)v;
+    (void)u; (void)v; (void)nx; (void)ny; (void)nz;
     Result out;
     out.a = ctx.alpha;
     if (ctx.effect == EFFECT_STATIC) {
@@ -97,27 +52,40 @@ inline Result process(const Context& ctx, float x, float y, float z,
         return out;
     }
 
-    Raw raw;
-    if (ctx.effect == EFFECT_FIRE_AURA)        raw = fireAura(x, y, z, nx, ny, nz, ctx.time);
-    else if (ctx.effect == EFFECT_ENERGY_GLOW) raw = energyGlow(y, nx, ny, nz, ctx.time);
-    else                                       raw = chroma(x, y, z, ctx.time);
+    // every effect is built from the picked colour, only its brightness and
+    // saturation move, so the configured hue always stays recognisable
+    ColorRGB hsb = rgbToHsb({ctx.baseR, ctx.baseG, ctx.baseB});
+    ColorRGB c;
+    float glow;
 
-    float blend = clamp01(raw.blend);
-    float lum = raw.r * 0.299f + raw.g * 0.587f + raw.b * 0.114f;
-    // picked colour stays, only brightness breathes
-    float low  = ctx.tint ? 0.55f : 0.45f;
-    float high = ctx.tint ? 0.45f : 0.55f;
-    float k = low + high * std::min(1.0f, lum * blend + (1.0f - blend));
-    out.r = toByte(ctx.baseR * k);
-    out.g = toByte(ctx.baseG * k);
-    out.b = toByte(ctx.baseB * k);
-
-    if (raw.glow > 0.0f) {
-        out.offsetX = raw.offsetX * raw.glow;
-        out.offsetY = raw.offsetY * raw.glow;
-        out.offsetZ = raw.offsetZ * raw.glow;
+    if (ctx.effect == EFFECT_FIRE_AURA) {
+        float noise = perlinNoise(x * 1.2f, y * 1.2f - ctx.time * 0.8f, z * 1.2f);
+        float f = (noise + 1.0f) * 0.5f;
+        // gentle, even flame breathing, no abrupt bright pops
+        float flicker = 0.95f + 0.05f * std::sin(ctx.time * 1.6f + f * 2.0f);
+        float sat = std::min(1.0f, hsb.g * 1.10f + 0.05f);
+        float val = clamp01(hsb.b * (0.72f + 0.42f * f) * flicker);
+        c = hsbToRgb({hsb.r, sat, val});
+        glow = f;
+    } else if (ctx.effect == EFFECT_ENERGY_GLOW) {
+        float pulse = std::sin(y * 2.5f - ctx.time * 2.4f) * 0.5f + 0.5f;
+        float sat = hsb.g * (0.85f - 0.50f * pulse);
+        float val = clamp01(hsb.b * (0.50f + 0.90f * pulse));
+        c = hsbToRgb({hsb.r, sat, val});
+        glow = pulse;
+    } else {
+        // chroma drifts the picked hue in a soft range instead of a full rainbow
+        float hue = hsb.r + 0.22f * std::sin(ctx.time * 0.9f + x * 0.35f + y * 0.35f + z * 0.15f);
+        float sat = std::max(0.6f, hsb.g);
+        float val = clamp01(hsb.b * (0.75f + 0.40f * std::sin(ctx.time * 2.1f)));
+        c = hsbToRgb({hue, sat, val});
+        glow = 1.0f;
     }
-    out.glow = raw.glow;
+
+    out.r = toByte(c.r);
+    out.g = toByte(c.g);
+    out.b = toByte(c.b);
+    out.glow = glow;
     return out;
 }
 

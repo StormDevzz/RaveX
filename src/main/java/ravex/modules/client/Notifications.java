@@ -35,7 +35,7 @@ public class Notifications {
     @Parameter(name = "PopCounter", modes = {"Off", "Toast", "Text"})
     public String popCounter = "Toast";
     @Parameter(name = "MessageColor", color = true)
-    public int messageColor = 0xFF0066FF;
+    public int messageColor = 0xFF40A9F8;
     @Parameter(name = "ToastOpacity", min = 0.25, max = 1.0, step = 0.05)
     public double toastOpacity = 0.25;
     @Parameter(name = "ToastSize", min = 12.0, max = 32.0, step = 1.0)
@@ -88,7 +88,7 @@ public class Notifications {
             }
         } else if ("Text".equals(modeVal)) {
             var mc = MinecraftWrapper.getWrapper();
-            if (mc.getPlayer() != null) mc.getPlayer().displayClientMessage(Component.literal(text), false);
+            if (mc.getPlayer() != null) mc.getPlayer().displayClientMessage(ravex.utility.client.ClientAlertUtility.formatChatComponent(text), false);
         }
     }
 
@@ -100,7 +100,7 @@ public class Notifications {
             NotificationManager.addToast(ravex.utility.client.ClientAlertUtility.stripFormatting(text), color,
                     NotificationManager.ToastType.INFO, (float) notifications.toastOpacity, (int) notifications.toastSize);
         } else if (mc.getPlayer() != null) {
-            mc.getPlayer().displayClientMessage(Component.literal(text), false);
+            mc.getPlayer().displayClientMessage(ravex.utility.client.ClientAlertUtility.formatChatComponent(text), false);
         }
     }
     public void onEnable() {
@@ -364,10 +364,10 @@ public class Notifications {
         }
         String action = enabled ? ravex.utility.misc.LanguageUtility.t("enabled") : ravex.utility.misc.LanguageUtility.t("disabled");
         if (mc.getPlayer() != null) {
-            Component message = Component.literal("[")
-                .withStyle(style -> style.withColor(0x7F7F7F))
-                .append(Component.literal("RaveX").withStyle(style -> style.withColor(color)))
-                .append(Component.literal("] ").withStyle(style -> style.withColor(color)))
+            int brand = ravex.utility.client.ClientAlertUtility.BRAND_COLOR;
+            Component message = Component.literal("[RaveX]")
+                .withStyle(style -> style.withColor(brand))
+                .append(Component.literal(" ").withStyle(style -> style.withColor(0x7F7F7F)))
                 .append(Component.literal(module.getName()).withStyle(style -> style.withColor(color)))
                 .append(Component.literal(" " + ravex.utility.misc.LanguageUtility.t("has_been") + " ").withStyle(style -> style.withColor(0x7F7F7F)))
                 .append(Component.literal(action).withStyle(style -> style.withColor(color)))

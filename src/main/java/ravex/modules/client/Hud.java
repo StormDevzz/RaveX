@@ -10,14 +10,19 @@ public class Hud {
     public double editorOpacity = 120;
     @Parameter(name = "EditorBackground")
     public boolean editorBackground = false;
-    @Parameter(name = "Drag")
-    public boolean dragEnabled = false;
     @Parameter(name = "ShowCounter")
     public boolean showCounter = true;
     @Parameter(name = "Outlines")
     public boolean outlines = true;
     @Parameter(name = "OutlineColor", color = true)
     public int outlineColor = 0x30FFFFFF;
+    @Parameter(name = "AcrylicBlur")
+    public boolean acrylicBlur = true;
+
+    public static boolean isAcrylicBlurEnabled() {
+        Hud hud = ravex.manager.ModuleManager.get(Hud.class);
+        return hud == null || hud.acrylicBlur;
+    }
 
     public static ravex.modules.Module draggingHud = null;
     public static int dragOffX = 0;
@@ -28,7 +33,11 @@ public class Hud {
             hudEditor = false;
             var mc = MinecraftWrapper.getWrapper();
             if (mc.getPlayer() != null) {
-                mc.execute(() -> mc.setScreen(new ravex.gui.hudeditor.HudEditorScreen(null)));
+                // keep the click gui as the parent, so closing the editor returns there
+                net.minecraft.client.gui.screens.Screen screen = mc.getScreen();
+                net.minecraft.client.gui.screens.Screen parent =
+                    screen instanceof ravex.gui.clickgui.ClickGUI ? screen : null;
+                mc.execute(() -> mc.setScreen(new ravex.gui.hudeditor.HudEditorScreen(parent)));
             }
         }
     }

@@ -37,6 +37,7 @@ public class SearchBrowserScreen extends Screen {
     private final BiConsumer<Identifier, Boolean> onEntityToggle;
     private final Runnable onClear;
     private String searchQuery = "";
+    private final ravex.utility.render.TextInputState searchInput = new ravex.utility.render.TextInputState(64);
     private boolean searchFocused;
     private float scrollOffset;
     private float scrollAnim;
@@ -210,10 +211,9 @@ public class SearchBrowserScreen extends Screen {
         Render2DUtility.drawRoundBorder(g, sx, sy2, sw, sh, 4, 1,
             searchFocused ? ColorUtility.withAlpha(ac, (int)(255 * alpha))
                 : ColorUtility.withAlpha(0xFF222222, alpha255));
-        String st = searchQuery.isEmpty() && !searchFocused ? "\u00A78Search..." :
-            searchQuery + (searchFocused ? "\u00A78|" : "");
-        FontRenderUtility.drawString(g, st, sx + 6, sy2 + 3,
-            ColorUtility.withAlpha(0xFF909090, alpha255), true);
+        searchInput.render(g, sx + 6, sy2 + 3, sw - 12, sy2, sh,
+            ColorUtility.withAlpha(0xFFE0E0F0, alpha255), ac, searchFocused,
+            "Search...", ColorUtility.withAlpha(0xFF606070, alpha255), true);
 
         int gx = px + 10, gy = cy + 24, gw = pw - 20, gh = ch - 28;
         int cols = Math.max(4, (gw + 2) / 28);
@@ -330,7 +330,19 @@ public class SearchBrowserScreen extends Screen {
             }
         }
 
+        if (searchInput.isDragging() || searchInput.containsLastBox(amx, amy)) {
+            ravex.utility.misc.CursorUtility.setIbeam();
+        } else {
+            ravex.utility.misc.CursorUtility.reset();
+        }
+
         super.render(g, mx, my, pt);
+    }
+
+    @Override
+    public void removed() {
+        ravex.utility.misc.CursorUtility.reset();
+        super.removed();
     }
 
     private void renderEntryIcon(GuiGraphics g, Entry item, int x, int y) {
@@ -395,9 +407,11 @@ public class SearchBrowserScreen extends Screen {
             int sx = px + pw - 170, sy2 = py + 34, sw = 160, sh = 16;
             if (amx >= sx && amx <= sx + sw && amy >= sy2 && amy <= sy2 + sh) {
                 searchFocused = true;
+                searchInput.handleMouseClicked(amx, event.button());
                 return true;
             }
             searchFocused = false;
+            searchInput.stopDragging();
 
             int tabW = 60, tabH = 16;
             int tabX = px + 10, tabY = py + 34;
@@ -467,29 +481,49 @@ public class SearchBrowserScreen extends Screen {
     }
 
     @Override
+    public boolean mouseDragged(MouseButtonEvent event, double dragX, double dragY) {
+        if (searchFocused) {
+            float scale = 0.85f + 0.15f * Math.min(1f, (System.currentTimeMillis() - openTime) / 150f);
+            double amx = (event.x() - width / 2f) / scale + width / 2f;
+            if (searchInput.handleMouseDragged(amx, event.button())) return true;
+        }
+        return super.mouseDragged(event, dragX, dragY);
+    }
+
+    @Override
+    public boolean mouseReleased(MouseButtonEvent event) {
+        searchInput.stopDragging();
+        return super.mouseReleased(event);
+    }
+
+    @Override
     public boolean keyPressed(KeyEvent event) {
         if (event.key() == GLFW.GLFW_KEY_ESCAPE) { close(); return true; }
         if (searchFocused) {
-            if (event.key() == GLFW.GLFW_KEY_BACKSPACE && !searchQuery.isEmpty()) {
-                searchQuery = searchQuery.substring(0, searchQuery.length() - 1);
+            if (event.key() == GLFW.GLFW_KEY_ENTER || event.key() == GLFW.GLFW_KEY_KP_ENTER) {
+                searchFocused = false;
+                searchInput.stopDragging();
+                return true;
+            }
+            if (searchInput.handleKeyPressed(event.key())) {
+                searchQuery = searchInput.getText();
                 scrollOffset = 0;
                 refilter();
                 return true;
             }
-            if (event.key() == GLFW.GLFW_KEY_ENTER || event.key() == GLFW.GLFW_KEY_ESCAPE) {
-                searchFocused = false;
-                return true;
-            }
+            return true;
         }
         return super.keyPressed(event);
     }
 
     @Override
     public boolean charTyped(CharacterEvent event) {
-        if (searchFocused && event.codepoint() >= 32 && event.codepoint() < 127) {
-            searchQuery += (char) event.codepoint();
-            scrollOffset = 0;
-            refilter();
+        if (searchFocused) {
+            if (searchInput.handleCharTyped(event.codepointAsString())) {
+                searchQuery = searchInput.getText();
+                scrollOffset = 0;
+                refilter();
+            }
             return true;
         }
         return super.charTyped(event);

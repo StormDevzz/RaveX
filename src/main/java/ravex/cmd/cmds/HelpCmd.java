@@ -23,8 +23,9 @@ public class HelpCmd extends Cmd {
         if (player == null) return;
 
         // vanilla chat look: gray dashes, clickable command
-        player.displayClientMessage(Component.literal("--- ")
-            .append(Component.literal("RaveX commands").withStyle(ChatFormatting.WHITE))
+        player.displayClientMessage(Component.literal("--- ").withStyle(ChatFormatting.GRAY)
+            .append(Component.literal("RaveX").withStyle(Style.EMPTY.withColor(ravex.utility.client.ClientAlertUtility.BRAND_COLOR)))
+            .append(Component.literal(" commands").withStyle(ChatFormatting.WHITE))
             .append(Component.literal(" ---").withStyle(ChatFormatting.GRAY)), false);
 
         Set<Cmd> printed = new HashSet<>();

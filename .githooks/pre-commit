@@ -1,0 +1,9 @@
+#!/bin/sh
+# RaveX pre-commit hook: compile the mod and run the unit tests.
+# Enable once per clone:  git config core.hooksPath .githooks
+echo "[RaveX] pre-commit: compileJava + test"
+if ! ./gradlew compileJava test --console=plain; then
+    echo "[RaveX] pre-commit FAILED - commit aborted."
+    exit 1
+fi
+echo "[RaveX] pre-commit OK"

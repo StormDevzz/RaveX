@@ -39,6 +39,7 @@ public class RaveX implements ModInitializer, ClientModInitializer, PreLaunchEnt
     private static boolean guiScaleForced = false;
     private static boolean historyWarm = false;
     private static boolean updateToastShown = false;
+    private static boolean configApplied = false;
     private static Process loaderProcess = null;
     private static boolean loaderProcessClosed = false;
 
@@ -228,11 +229,9 @@ public class RaveX implements ModInitializer, ClientModInitializer, PreLaunchEnt
         int pc = ServiceLocator.resolve(ProfileManager.class).getProfiles().size();
         if (pc > 0) LOGGER.info("Loaded {} profile(s)", pc);
 
-        try {
-            ServiceLocator.resolve(ConfigManager.class).load("default");
-        } catch (Exception e) {
-            LOGGER.error("Failed to load default config", e);
-        }
+        // Config is applied on the first client tick, not here. onInitializeClient
+        // runs before Minecraft exists, and enabling modules at that point can touch
+        // Minecraft.getInstance() through Baritone and crash with an NPE.
 
         Runtime.getRuntime().addShutdownHook(new Thread(() -> {
             try {
@@ -242,7 +241,8 @@ public class RaveX implements ModInitializer, ClientModInitializer, PreLaunchEnt
                 }
             } catch (Throwable ignored) {}
             if (ServiceLocator.isRegistered(ConfigManager.class)) {
-                ServiceLocator.resolve(ConfigManager.class).save("default");
+                // never overwrite the user config if it was not applied yet
+                if (configApplied) ServiceLocator.resolve(ConfigManager.class).save("default");
             }
         }));
 
@@ -281,8 +281,17 @@ public class RaveX implements ModInitializer, ClientModInitializer, PreLaunchEnt
     }
 
     public static void onClientTick() {
+        MinecraftWrapper mc = MinecraftWrapper.getWrapper();
+        if (!configApplied && mc.isAvailable()) {
+            configApplied = true;
+            try {
+                ServiceLocator.resolve(ConfigManager.class).load("default");
+            } catch (Exception e) {
+                LOGGER.error("Failed to load default config", e);
+            }
+        }
+
         if (!texturesPreloaded) {
-            MinecraftWrapper mc = MinecraftWrapper.getWrapper();
             if (mc.getWindow() != null) {
                 TextureLoaderUtility.preloadAll();
                 texturesPreloaded = true;
@@ -309,7 +318,6 @@ public class RaveX implements ModInitializer, ClientModInitializer, PreLaunchEnt
                 NotificationManager.ToastType.INFO);
         }
 
-        MinecraftWrapper mc = MinecraftWrapper.getWrapper();
         if (mc.getWindow() == null) return;
 
         // force gui scale 2 on every start

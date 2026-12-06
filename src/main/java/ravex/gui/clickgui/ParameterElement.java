@@ -32,9 +32,16 @@ public class ParameterElement {
     private float sliderKnobAnim = 0f;
     private float bindListenAnim = 0f;
     private boolean isEditingNumber = false;
-    private String numberInputText = "";
+    private final ravex.utility.render.TextInputState numberInput = new ravex.utility.render.TextInputState(
+        14, cp -> (cp >= '0' && cp <= '9') || cp == '.' || cp == ',' || cp == '-'
+    );
+    private final ravex.utility.render.TextInputState stringInput = new ravex.utility.render.TextInputState(
+        128, cp -> cp >= 32 && cp != 127
+    );
     private long lastAnimTime = 0;
     private double lastSliderValue = Double.NaN;
+    private int lastRowX = 0, lastRowY = 0, lastRowW = 0, lastRowH = 0;
+    private int lastValX = 0, lastValY = 0, lastValW = 0, lastValH = 0;
 
     public ParameterElement(Parameter<?> parameter, String moduleName) {
         this.parameter = parameter;
@@ -168,6 +175,10 @@ public class ParameterElement {
     public void render(GuiGraphics graphics, int x, int y, int width, int height, int mouseX, int mouseY) {
         updateAnimations();
         if (height <= 0) return;
+        lastRowX = x;
+        lastRowY = y;
+        lastRowW = width;
+        lastRowH = height;
 
         // scissor only while animating, settled rows cannot overflow
         boolean settled = expandAnimProgress >= 0.999f
@@ -348,25 +359,21 @@ public class ParameterElement {
             double progress = (val - min) / (max - min);
 
             int npNameW = drawNameFit(graphics, np.getName(), x + 8, y + 5, width - 16 - 44, 0xFFC0C0D0);
+            int valFontH = FontRenderUtility.getFontHeight();
 
-            String valStr;
-            int extraCursor = 0;
             if (isEditingNumber) {
-                valStr = numberInputText;
-                float cursorBlink = (float)Math.sin(System.currentTimeMillis() * 0.003f);
-                if (cursorBlink > 0) {
-                    extraCursor = 1;
-                }
+                numberInput.renderRightAligned(graphics, x + width - 8, x + 8 + npNameW + 6, y + 5, 0xFFF4F7FF, activeColor, true);
+                lastValX = x + 8 + npNameW + 4;
+                lastValY = y + 2;
+                lastValW = Math.max(24, (x + width - 4) - lastValX);
+                lastValH = valFontH + 5;
             } else {
-                valStr = String.format("%.1f", val);
-            }
-            drawValueFit(graphics, valStr, x + width - 8, y + 5, x + 8 + npNameW + 6, activeColor);
-            if (extraCursor > 0) {
-                int cursorX = x + width - 8;
-                float cursorBlink = (float)(Math.sin(System.currentTimeMillis() * 0.003f) * 0.5f + 0.5f);
-                int cursorAlpha = (int)(80 + 175 * cursorBlink * cursorBlink * cursorBlink);
-                int fontH = FontRenderUtility.getFontHeight();
-                graphics.fill(cursorX, y + 5, cursorX + 2, y + 5 + fontH, ColorUtility.withAlpha(activeColor, cursorAlpha));
+                String valStr = String.format("%.1f", val);
+                int vx = drawValueFit(graphics, valStr, x + width - 8, y + 5, x + 8 + npNameW + 6, activeColor);
+                lastValX = vx - 3;
+                lastValY = y + 2;
+                lastValW = Math.max(18, (x + width - 5) - lastValX);
+                lastValH = valFontH + 5;
             }
 
             int slX = x + 8;
@@ -451,14 +458,18 @@ public class ParameterElement {
 
         } else if (parameter instanceof ravex.parameter.StringParameter sp) {
             int spNameW = drawNameFit(graphics, sp.getName(), x + 8, y + 7, width - 16 - 44, 0xFFC0C0D0);
-            boolean isFocused = ClickGUI.activeStringParameterElement != null && ClickGUI.activeStringParameterElement.getParameter() == sp;
-            String text = sp.getValue();
-            drawValueFit(graphics, text, x + width - 8, y + 7, x + 8 + spNameW + 6, activeColor);
+            boolean isFocused = ClickGUI.activeStringParameterElement == this;
             if (isFocused) {
-                float cursorBlink = (float)(Math.sin(System.currentTimeMillis() * 0.003f) * 0.5f + 0.5f);
-                int cursorAlpha = (int)(80 + 175 * cursorBlink * cursorBlink * cursorBlink);
-                int fontH = FontRenderUtility.getFontHeight();
-                graphics.fill(x + width - 8, y + 7, x + width - 6, y + 7 + fontH, ColorUtility.withAlpha(activeColor, cursorAlpha));
+                stringInput.renderRightAligned(graphics, x + width - 8, x + 8 + spNameW + 6, y + 7, 0xFFF4F7FF, activeColor, true);
+            } else {
+                stringInput.setText(sp.getValue());
+                drawValueFit(graphics, sp.getValue(), x + width - 8, y + 7, x + 8 + spNameW + 6, activeColor);
+            }
+            if (!"Entity".equals(parameter.getName())) {
+                lastValX = x;
+                lastValY = y;
+                lastValW = width;
+                lastValH = height;
             }
 
         } else if (parameter instanceof KeybindParameter kp) {
@@ -553,7 +564,7 @@ public class ParameterElement {
             if (parameter instanceof NumberParameter np) {
                 if (button == 1 || button == 2) {
                     if (isEditingNumber) {
-                        isEditingNumber = false;
+                        applyInput();
                         if (ClickGUI.activeNumberParameterElement == this) {
                             ClickGUI.activeNumberParameterElement = null;
                         }
@@ -561,12 +572,23 @@ public class ParameterElement {
                         if (ClickGUI.activeNumberParameterElement != null && ClickGUI.activeNumberParameterElement != this) {
                             ClickGUI.activeNumberParameterElement.applyInput();
                         }
+                        ClickGUI.activeStringParameterElement = null;
                         ClickGUI.activeNumberParameterElement = this;
                         isEditingNumber = true;
-                        numberInputText = "";
+                        numberInput.setTextAndSelectAll(formatNumberForEdit(np));
                     }
                     playSound();
                     return true;
+                }
+                if (button == 0 && isEditingNumber) {
+                    if (numberInput.containsLastBox(mouseX, mouseY) || mouseY <= y + 14) {
+                        numberInput.handleMouseClicked(mouseX, button);
+                        return true;
+                    }
+                    applyInput();
+                    if (ClickGUI.activeNumberParameterElement == this) {
+                        ClickGUI.activeNumberParameterElement = null;
+                    }
                 }
             }
 
@@ -628,12 +650,17 @@ public class ParameterElement {
                     playSound();
                     return true;
                 }
-                if (ClickGUI.activeStringParameterElement != null && ClickGUI.activeStringParameterElement.getParameter() == sp) {
-                    ClickGUI.activeStringParameterElement = null;
+                if (ClickGUI.activeNumberParameterElement != null) {
+                    ClickGUI.activeNumberParameterElement.applyInput();
+                    ClickGUI.activeNumberParameterElement = null;
+                }
+                if (ClickGUI.activeStringParameterElement == this) {
+                    stringInput.handleMouseClicked(mouseX, button);
                 } else {
                     ClickGUI.activeStringParameterElement = this;
+                    stringInput.setTextAndSelectAll(sp.getValue());
+                    playSound();
                 }
-                playSound();
                 return true;
             } else if (parameter instanceof KeybindParameter kp) {
                 if (ClickGUI.activeKeybindElement != null && ClickGUI.activeKeybindElement.getParameter() == kp) {
@@ -648,31 +675,113 @@ public class ParameterElement {
         return false;
     }
 
-    public void appendChar(char ch) {
-        if (numberInputText.length() < 12) {
-            numberInputText += ch;
+    private static String formatNumberForEdit(NumberParameter np) {
+        double val = np.getValue();
+        double step = np.getStep();
+        if (step >= 1.0 && Math.abs(val - Math.rint(val)) < 1e-6) {
+            return String.valueOf((long) Math.rint(val));
         }
+        String s = String.format(java.util.Locale.ROOT, "%.3f", val);
+        while (s.contains(".") && (s.endsWith("0") || s.endsWith("."))) {
+            s = s.substring(0, s.length() - 1);
+        }
+        return s.isEmpty() ? "0" : s;
+    }
+
+    public void appendChar(char ch) {
+        numberInput.handleCharTyped(ch);
+    }
+
+    public void handleNumberChar(String codepointStr) {
+        numberInput.handleCharTyped(codepointStr);
+    }
+
+    public boolean handleNumberKey(int key) {
+        return numberInput.handleKeyPressed(key);
     }
 
     public void removeLastChar() {
-        if (!numberInputText.isEmpty()) {
-            numberInputText = numberInputText.substring(0, numberInputText.length() - 1);
+        numberInput.handleKeyPressed(org.lwjgl.glfw.GLFW.GLFW_KEY_BACKSPACE, false, false);
+    }
+
+    public boolean handleStringKey(int key) {
+        if (!(parameter instanceof ravex.parameter.StringParameter sp)) return false;
+        boolean handled = stringInput.handleKeyPressed(key);
+        if (handled) {
+            sp.setValue(stringInput.getText());
         }
+        return handled;
+    }
+
+    public void handleStringChar(String codepointStr) {
+        if (!(parameter instanceof ravex.parameter.StringParameter sp)) return;
+        if (stringInput.handleCharTyped(codepointStr)) {
+            sp.setValue(stringInput.getText());
+        }
+    }
+
+    public boolean wantsIbeamCursor(double mouseX, double mouseY) {
+        if (!parameter.isVisible()) return false;
+        if (isEditingNumber) {
+            return numberInput.isDragging()
+                || numberInput.containsLastBox(mouseX, mouseY)
+                || (lastRowW > 0 && lastRowH > 0
+                    && mouseX >= lastRowX && mouseX <= lastRowX + lastRowW
+                    && mouseY >= lastRowY && mouseY <= lastRowY + lastRowH);
+        }
+        if (ClickGUI.activeStringParameterElement == this) {
+            return stringInput.isDragging()
+                || stringInput.containsLastBox(mouseX, mouseY)
+                || (lastRowW > 0 && lastRowH > 0
+                    && mouseX >= lastRowX && mouseX <= lastRowX + lastRowW
+                    && mouseY >= lastRowY && mouseY <= lastRowY + lastRowH);
+        }
+        if (parameter instanceof NumberParameter
+                || (parameter instanceof ravex.parameter.StringParameter && !"Entity".equals(parameter.getName()))) {
+            return lastValW > 0 && lastValH > 0
+                && mouseX >= lastValX && mouseX <= lastValX + lastValW
+                && mouseY >= lastValY && mouseY <= lastValY + lastValH;
+        }
+        return false;
+    }
+
+    public boolean handleTextMouseDragged(double mouseX, int button) {
+        if (isEditingNumber) {
+            return numberInput.handleMouseDragged(mouseX, button);
+        }
+        if (ClickGUI.activeStringParameterElement == this) {
+            return stringInput.handleMouseDragged(mouseX, button);
+        }
+        return false;
+    }
+
+    public void stopTextDrag() {
+        numberInput.stopDragging();
+        stringInput.stopDragging();
+    }
+
+    public void cancelInput() {
+        isEditingNumber = false;
+        numberInput.stopDragging();
     }
 
     public void applyInput() {
         if (isEditingNumber && parameter instanceof NumberParameter np) {
             try {
-                double val = Double.parseDouble(numberInputText);
-                double min = np.getMin();
-                double max = np.getMax();
-                val = Math.max(min, Math.min(max, val));
-                double step = np.getStep();
-                val = Math.round(val / step) * step;
-                np.setValue(val);
+                String raw = numberInput.getText().trim().replace(',', '.');
+                if (!raw.isEmpty()) {
+                    double val = Double.parseDouble(raw);
+                    double min = np.getMin();
+                    double max = np.getMax();
+                    val = Math.max(min, Math.min(max, val));
+                    double step = np.getStep();
+                    val = Math.round(val / step) * step;
+                    np.setValue(val);
+                }
             } catch (NumberFormatException ignored) {}
         }
         isEditingNumber = false;
+        numberInput.stopDragging();
     }
 
     public boolean mouseScrolled(double mouseX, double mouseY, double amount, int x, int y, int width, int height) {

@@ -49,7 +49,7 @@ public class Scaffold {
     public String rotation = "Normal";
     @Parameter(name = "Render")
     public boolean render = true;
-    @Parameter(name = "Animate")
+    @Parameter(name = "Animate", visible = "render")
     public boolean animate = true;
     @Parameter(name = "Color", color = true, visible = "render")
     public int highlightColor = 0xFF40A9F8;
@@ -102,9 +102,6 @@ public class Scaffold {
         var mc = MinecraftWrapper.getWrapper();
         var p = mc.getPlayer();
         targetY = p != null ? Math.floor(p.getY()) : -1;
-        highlightPos = null;
-        renderAlpha = 0.0f;
-        renderSize = 0.0;
         hasCurr = false;
         wasPlacing = false;
         capturingView = false;
@@ -116,9 +113,6 @@ public class Scaffold {
     }
 
     public void onDisable() {
-        highlightPos = null;
-        renderAlpha = 0.0f;
-        renderSize = 0.0;
         hasCurr = false;
         var mc = MinecraftWrapper.getWrapper();
         var p = mc.getPlayer();

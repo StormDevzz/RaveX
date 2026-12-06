@@ -62,6 +62,7 @@ public class InvCleanScreen extends Screen {
     private static final int CELL = 28;
 
     private String searchQuery = "";
+    private final ravex.utility.render.TextInputState searchInput = new ravex.utility.render.TextInputState(32);
     private boolean searchFocused = false;
 
     private InvEntry hovered = null;
@@ -158,12 +159,8 @@ public class InvCleanScreen extends Screen {
         int sw = px + pw - 12 - sx;
         Render2DUtility.drawRound(g, sx, tabY, sw, TAB_H, 4, 0x14FFFFFF);
         if (searchFocused) Render2DUtility.drawRoundBorder(g, sx, tabY, sw, TAB_H, 4, 1, ColorUtility.withAlpha(ac, 200));
-        if (searchQuery.isEmpty() && !searchFocused) {
-            FontRenderUtility.drawString(g, "Search...", sx + 5, tabY + 3, 0xFF606070, false);
-        } else {
-            String shown = searchQuery + (((System.currentTimeMillis() / 500) % 2 == 0 && searchFocused) ? "|" : "");
-            FontRenderUtility.drawString(g, shown, sx + 5, tabY + 3, 0xFFD0D0E0, false);
-        }
+        searchInput.render(g, sx + 5, tabY + 3, sw - 10, tabY, TAB_H,
+            0xFFD0D0E0, ac, searchFocused, "Search...", 0xFF606070, false);
 
         int gx = gridX(), gy = gridY(), gw = gridW(), gh = gridH();
         Render2DUtility.drawRound(g, gx - 6, gy - 6, gw + 12, gh + 12, 6, 0xFF06060A);
@@ -231,6 +228,12 @@ public class InvCleanScreen extends Screen {
             FontRenderUtility.drawString(g, name, tx + (boxW - nw) / 2, ty + 4, 0xFFCCCCCC, false);
         }
 
+        if (searchInput.isDragging() || searchInput.containsLastBox(mouseX, mouseY)) {
+            ravex.utility.misc.CursorUtility.setIbeam();
+        } else {
+            ravex.utility.misc.CursorUtility.reset();
+        }
+
         super.render(g, mouseX, mouseY, pt);
     }
 
@@ -258,9 +261,11 @@ public class InvCleanScreen extends Screen {
         int sw = px + pw - 12 - sx;
         if (mx >= sx && mx <= sx + sw && my >= tabY && my <= tabY + TAB_H) {
             searchFocused = true;
+            searchInput.handleMouseClicked(mx, event.button());
             return true;
         }
         searchFocused = false;
+        searchInput.stopDragging();
 
         int gx = gridX(), gy = gridY(), gw = gridW(), gh = gridH();
         if (mx >= gx && mx <= gx + gw && my >= gy && my <= gy + gh) {
@@ -316,20 +321,35 @@ public class InvCleanScreen extends Screen {
     }
 
     @Override
+    public boolean mouseDragged(MouseButtonEvent event, double dragX, double dragY) {
+        if (searchFocused && searchInput.handleMouseDragged(event.x(), event.button())) {
+            return true;
+        }
+        return super.mouseDragged(event, dragX, dragY);
+    }
+
+    @Override
+    public boolean mouseReleased(MouseButtonEvent event) {
+        searchInput.stopDragging();
+        return super.mouseReleased(event);
+    }
+
+    @Override
     public boolean keyPressed(KeyEvent event) {
         int key = event.key();
         if (key == org.lwjgl.glfw.GLFW.GLFW_KEY_ESCAPE) {
             if (this.minecraft != null) this.minecraft.setScreen(parent);
             return true;
         }
-        if (key == org.lwjgl.glfw.GLFW.GLFW_KEY_BACKSPACE && !searchQuery.isEmpty()) {
-            searchQuery = searchQuery.substring(0, searchQuery.length() - 1);
-            page = 0;
-            refilter();
+        if (key == org.lwjgl.glfw.GLFW.GLFW_KEY_ENTER || key == org.lwjgl.glfw.GLFW.GLFW_KEY_KP_ENTER) {
+            searchFocused = false;
+            searchInput.stopDragging();
             return true;
         }
-        if (key == org.lwjgl.glfw.GLFW.GLFW_KEY_ENTER) {
-            searchFocused = false;
+        if (searchInput.handleKeyPressed(key)) {
+            searchQuery = searchInput.getText();
+            page = 0;
+            refilter();
             return true;
         }
         return super.keyPressed(event);
@@ -337,12 +357,8 @@ public class InvCleanScreen extends Screen {
 
     @Override
     public boolean charTyped(net.minecraft.client.input.CharacterEvent event) {
-        String text = event.codepointAsString();
-        if (text.isEmpty()) return true;
-        char c = text.charAt(0);
-        if (c < 32 || c > 126) return true;
-        if (searchQuery.length() < 32) {
-            searchQuery += text;
+        if (searchInput.handleCharTyped(event.codepointAsString())) {
+            searchQuery = searchInput.getText();
             page = 0;
             refilter();
         }
@@ -357,6 +373,7 @@ public class InvCleanScreen extends Screen {
 
     @Override
     public void removed() {
+        ravex.utility.misc.CursorUtility.reset();
         ravex.gui.browser.SearchBrowserScreen.restoreAtlasFilter();
     }
 }

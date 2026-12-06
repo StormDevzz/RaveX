@@ -394,6 +394,27 @@ public class Render2DUtility {
         }
     }
 
+    public static void setRepeatSampler(AbstractTexture tex) {
+        try {
+            if (!samplerFieldResolved) {
+                samplerFieldResolved = true;
+                for (Field f : AbstractTexture.class.getDeclaredFields()) {
+                    if (GpuSampler.class.isAssignableFrom(f.getType())) {
+                        f.setAccessible(true);
+                        cachedSamplerField = f;
+                        break;
+                    }
+                }
+            }
+            if (cachedSamplerField != null) {
+                GpuSampler sampler = RenderSystem.getSamplerCache().getRepeat(FilterMode.LINEAR);
+                cachedSamplerField.set(tex, sampler);
+            }
+        } catch (Exception e) {
+            ravex.RaveX.LOGGER.warn("[R2D] Failed to set repeat sampler: {}", e.getMessage());
+        }
+    }
+
     public static void prewarmGuiShapes() {
         try {
             getCornerTexture(6);
@@ -1707,6 +1728,63 @@ public class Render2DUtility {
         }
     }
 
+    private static Identifier acrylicNoiseTex;
+
+    private static void ensureAcrylicNoise() {
+        if (acrylicNoiseTex != null) return;
+        try {
+            NativeImage img = new NativeImage(64, 64, false);
+            java.util.Random rnd = new java.util.Random(0x5EEDBEEFL);
+            for (int y = 0; y < 64; y++) {
+                for (int x = 0; x < 64; x++) {
+                    int v = 170 + rnd.nextInt(70);
+                    int a = 12 + rnd.nextInt(16);
+                    img.setPixel(x, y, (a << 24) | (v << 16) | (v << 8) | v);
+                }
+            }
+            DynamicTexture tex = new DynamicTexture(() -> "acrylic_noise", img);
+            setRepeatSampler(tex);
+            acrylicNoiseTex = Identifier.fromNamespaceAndPath("ravex", "acrylic_noise_gen");
+            MinecraftWrapper.getWrapper().getTextureManager().register(acrylicNoiseTex, tex);
+        } catch (Throwable ignored) {
+            acrylicNoiseTex = null;
+        }
+    }
+
+    // frosted acrylic panel: real GPU Gaussian blur + Windows 10 acrylic vibrancy/grain
+    // composited via GuiRenderState, layered with LoaderWindow-style dark slate tint,
+    // soft drop shadow, subtle top glass sheen and crisp translucent rim border.
+    public static void drawAcrylic(GuiGraphics graphics, int x, int y, int w, int h, int radius, float alpha) {
+        drawAcrylic(graphics, x, y, w, h, radius, alpha, 0.50f);
+    }
+
+    public static void drawAcrylic(GuiGraphics graphics, int x, int y, int w, int h, int radius, float alpha, float tintOpacity) {
+        if (w <= 0 || h <= 0 || alpha <= 0.005f) return;
+        float clampedTint = Math.max(0f, Math.min(1f, tintOpacity));
+
+        // 1. Soft elevation shadow behind the frosted glass card
+        drawNineSliceShadow(graphics, x, y, w, h, radius, 5, ColorUtility.multiplyAlpha(0x42000000, alpha));
+
+        // 2. Real GPU frosted acrylic backdrop (respects Hud.AcrylicBlur setting)
+        boolean blurred = ravex.modules.client.Hud.isAcrylicBlurEnabled()
+            && KawaseBlur.drawAcrylic(graphics, x, y, w, h, radius, alpha);
+
+        // 3. Cool dark acrylic tint matching LoaderWindow's BG_TINT (#0A0C14), scaled by opacity
+        if (blurred) {
+            float tintAlpha = (0.12f + 0.56f * clampedTint) * alpha;
+            int tintColor = ColorUtility.withAlpha(0x0A0C14, Math.round(tintAlpha * 255f));
+            KawaseBlur.drawRoundedSolid(graphics, x, y, w, h, radius, tintColor);
+        } else {
+            // Fallback when AcrylicBlur is disabled or unavailable: sleek dark glass card
+            float fallbackAlpha = (0.58f + 0.34f * clampedTint) * alpha;
+            int fallbackColor = ColorUtility.withAlpha(0x0A0C14, Math.round(fallbackAlpha * 255f));
+            KawaseBlur.drawRoundedSolid(graphics, x, y, w, h, radius, fallbackColor);
+        }
+
+        // 4. Crisp continuous vector rounded acrylic edge border
+        KawaseBlur.drawRoundedOutline(graphics, x, y, w, h, radius, 1.0f, ColorUtility.multiplyAlpha(0x4CB8DCFF, alpha));
+    }
+
     public static void drawBlurBackground(GuiGraphics graphics, int x, int y, int w, int h, int radius, float alpha) {
         if (w <= 0 || h <= 0 || alpha <= 0.005f) return;
         ravex.modules.client.Hud hudCfg = null;
@@ -1714,22 +1792,24 @@ public class Render2DUtility {
             hudCfg = ravex.manager.ModuleManager.get(ravex.modules.client.Hud.class);
         } catch (Throwable ignored) {}
 
-        // 1. Subtle soft shadow behind card (ThunderHack Recode Blurry style)
+        // 1. Subtle soft shadow behind card
         drawNineSliceShadow(graphics, x, y, w, h, radius, 4,
             ColorUtility.multiplyAlpha(0x35000000, alpha));
 
-        // 2. Real GPU Kawase Blur of the screen behind the card (ThunderHack Recode Blurry style)
-        boolean blurred = KawaseBlur.draw(graphics, x, y, w, h, radius, alpha);
+        // 2. Real GPU Acrylic Blur of the screen behind the card (respects Hud.AcrylicBlur setting)
+        boolean allowBlur = hudCfg == null || hudCfg.acrylicBlur;
+        boolean blurred = allowBlur && KawaseBlur.drawAcrylic(graphics, x, y, w, h, radius, alpha);
 
-        // Fallback if shader blur is unsupported on this system
-        if (!blurred) {
-            drawRound(graphics, x, y, w, h, radius, ColorUtility.multiplyAlpha(0x900E121A, alpha));
+        if (blurred) {
+            KawaseBlur.drawRoundedSolid(graphics, x, y, w, h, radius, ColorUtility.multiplyAlpha(0x5E0A0C14, alpha));
+        } else {
+            KawaseBlur.drawRoundedSolid(graphics, x, y, w, h, radius, ColorUtility.multiplyAlpha(0xB40E121A, alpha));
         }
 
-        // 3. Crisp minimalist outline border (ThunderHack Recode style)
+        // 3. Crisp minimalist vector outline border
         if (hudCfg == null || hudCfg.outlines) {
             int borderCol = hudCfg != null ? hudCfg.outlineColor : 0x24FFFFFF;
-            drawRoundBorder(graphics, x, y, w, h, radius, 1,
+            KawaseBlur.drawRoundedOutline(graphics, x, y, w, h, radius, 1.0f,
                 ColorUtility.multiplyAlpha(borderCol, alpha));
         }
     }
@@ -2143,8 +2223,17 @@ public class Render2DUtility {
     public static void drawSmoothCircle(GuiGraphics graphics, float cx, float cy, float radius, int color) {
         int a = (color >> 24) & 0xFF;
         if (a == 0 || radius <= 0) return;
-        int d = Math.round(radius * 2f);
-        graphics.blit(RenderPipelines.GUI_TEXTURED, getSmoothCircle(), (int) (cx - radius), (int) (cy - radius), 0f, 0f, d, d, d, d, color);
+        float diameter = radius * 2f;
+        int baseD = Math.max(1, Math.round(diameter));
+        float scale = diameter / baseD;
+        var pose = graphics.pose();
+        pose.pushMatrix();
+        pose.translate(cx - radius, cy - radius);
+        if (Math.abs(scale - 1f) > 0.001f) {
+            pose.scale(scale, scale);
+        }
+        graphics.blit(RenderPipelines.GUI_TEXTURED, getSmoothCircle(), 0, 0, 0f, 0f, baseD, baseD, baseD, baseD, color);
+        pose.popMatrix();
     }
 
     public static void drawSmoothRing(GuiGraphics graphics, float cx, float cy, float radius, float thicknessRatio, int color) {
