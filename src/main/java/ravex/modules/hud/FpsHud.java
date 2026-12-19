@@ -34,11 +34,11 @@ public class FpsHud extends ravex.modules.Module {
     private long lastFrameNs = 0L;
 
     public FpsHud() {
-        super("FpsHud", 10, 30, 60, 14);
-        setX(10);
-        setY(30);
-        setWidth(60);
-        setHeight(14);
+        super("FpsHud", 104, 25, 58, 16);
+        setX(104);
+        setY(25);
+        setWidth(58);
+        setHeight(16);
     }
 
     protected void onEnable() {
@@ -64,19 +64,20 @@ public class FpsHud extends ravex.modules.Module {
         else if (fps >= 30) fpsColor = midColor;
         else fpsColor = lowColor;
         String fpsStr = String.valueOf(fps);
-        String suffix = isVsync() ? " FPS (Vsync)" : " FPS";
+        String suffix = isVsync() ? " Fps (V)" : " Fps";
         int tw = HudRendererUtility.textWidth(fpsStr) + HudRendererUtility.textWidth(suffix);
         int IS = HudRendererUtility.getIconSize();
-        int pw = 4 + tw + 4 + IS + 4;
-        int ph = 14;
+        int pw = 5 + IS + 4 + tw + 6;
+        int ph = 16;
         setWidth(pw);
         setHeight(ph);
         HudRendererUtility.drawBackground(graphics, bx, by, pw, ph);
-        int ix = bx + 4;
-        HudRendererUtility.drawText(graphics, fpsStr, ix, by + 2, fpsColor, shadow);
+        HudRendererUtility.drawIcon(graphics, ICON, bx + 5, by + (ph - IS) / 2, ac);
+        int ix = bx + 5 + IS + 4;
+        int ty = by + (ph - HudRendererUtility.fontHeight()) / 2;
+        HudRendererUtility.drawText(graphics, fpsStr, ix, ty, fpsColor, shadow);
         ix += HudRendererUtility.textWidth(fpsStr);
-        HudRendererUtility.drawText(graphics, suffix, ix, by + 2, 0xFF8080A0, false);
-        HudRendererUtility.drawIcon(graphics, ICON, bx + pw - 4 - IS, by + (ph - IS) / 2, ac);
+        HudRendererUtility.drawText(graphics, suffix, ix, ty, 0xFF9EA6BE, false);
     }
 
     private int currentFps() {

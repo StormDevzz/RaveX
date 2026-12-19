@@ -25,8 +25,8 @@ public class TextureLoaderUtility {
     private static final String GUI_PREFIX = "gui/";
     private static final String CLASSPATH_PREFIX = "/assets/ravex/textures/";
 
-    private static final int ICON_SIZE = 32;
-    private static final int MODULE_ICON_SIZE = 16;
+    private static final int ICON_SIZE = 64;
+    private static final int MODULE_ICON_SIZE = 32;
     private static final String MODULES_SUBDIR = "modules/";
 
     private static final Map<String, Identifier> MODULE_ICONS = new HashMap<>();
@@ -124,26 +124,36 @@ public class TextureLoaderUtility {
 
         for (int dy = 0; dy < th; dy++) {
             int sy0 = dy * sh / th;
-            int sy1 = Math.min(sh, (dy + 1) * sh / th);
+            int sy1 = Math.max(sy0 + 1, Math.min(sh, (dy + 1) * sh / th));
             for (int dx = 0; dx < tw; dx++) {
                 int sx0 = dx * sw / tw;
-                int sx1 = Math.min(sw, (dx + 1) * sw / tw);
+                int sx1 = Math.max(sx0 + 1, Math.min(sw, (dx + 1) * sw / tw));
 
-                int maxA = 0, sumA = 0, opaqueCount = 0, count = 0;
+                long sumA = 0, sumR = 0, sumG = 0, sumB = 0;
+                int count = 0;
                 for (int sy = sy0; sy < sy1; sy++) {
                     for (int sx = sx0; sx < sx1; sx++) {
-                        int a = (image.getPixel(sx, sy) >> 24) & 0xFF;
-                        if (a > maxA) maxA = a;
-                        if (a > 0) opaqueCount++;
+                        int px = image.getPixel(sx, sy);
+                        int a = (px >>> 24) & 0xFF;
+                        int r = (px >>> 16) & 0xFF;
+                        int g = (px >>> 8) & 0xFF;
+                        int b = px & 0xFF;
                         sumA += a;
+                        sumR += (long) r * a;
+                        sumG += (long) g * a;
+                        sumB += (long) b * a;
                         count++;
                     }
                 }
-                float coverage = (float) opaqueCount / count;
-                float blend = Math.min(1.0f, coverage * 2.5f);
-                int avgA = sumA / count;
-                int resultA = Math.round(avgA * (1.0f - blend) + maxA * blend);
-                dst.setPixel(dx, dy, (resultA << 24) | 0xFFFFFF);
+                int outA = count > 0 ? (int) Math.min(255, Math.round(sumA / (double) count)) : 0;
+                if (outA == 0 || sumA == 0) {
+                    dst.setPixel(dx, dy, 0);
+                } else {
+                    int outR = (int) Math.min(255, Math.round(sumR / (double) sumA));
+                    int outG = (int) Math.min(255, Math.round(sumG / (double) sumA));
+                    int outB = (int) Math.min(255, Math.round(sumB / (double) sumA));
+                    dst.setPixel(dx, dy, (outA << 24) | (outR << 16) | (outG << 8) | outB);
+                }
             }
         }
 
@@ -295,6 +305,13 @@ public class TextureLoaderUtility {
                 return null;
             }
             NativeImage image = NativeImage.read(stream);
+            for (int y = 0; y < image.getHeight(); y++) {
+                for (int x = 0; x < image.getWidth(); x++) {
+                    int rgba = image.getPixel(x, y);
+                    int a = (rgba >>> 24) & 0xFF;
+                    image.setPixel(x, y, (a << 24) | 0x00FFFFFF);
+                }
+            }
             image = downscaleTo(image, ICON_SIZE);
             AbstractTexture tex = createLinearTexture(image);
             MinecraftWrapper.getWrapper().getTextureManager().register(PALETTE, tex);
@@ -428,7 +445,7 @@ public class TextureLoaderUtility {
         if (!loaded.containsKey(TRACK)) {
             int w = 34;
             int h = 16;
-            NativeImage image = new NativeImage(w, h, false);
+            NativeImage image = new NativeImage(w, h, true);
             float r = h / 2.0f;
             for (int y = 0; y < h; y++) {
                 for (int x = 0; x < w; x++) {
@@ -441,9 +458,7 @@ public class TextureLoaderUtility {
                     float dist = (float) Math.sqrt(dx * dx + dy * dy) - r;
                     float alpha = Math.max(0, Math.min(1, 0.5f - dist));
                     int a = Math.round(alpha * 255);
-                    if (a > 0) {
-                        image.setPixel(x, y, (a << 24) | 0xFFFFFF);
-                    }
+                    image.setPixel(x, y, a > 0 ? ((a << 24) | 0xFFFFFF) : 0);
                 }
             }
             AbstractTexture tex = createLinearTexture(image);
@@ -456,7 +471,7 @@ public class TextureLoaderUtility {
     public static Identifier getSolidCircleTexture() {
         if (!loaded.containsKey(SOLID_CIRCLE)) {
             int size = 64;
-            NativeImage image = new NativeImage(size, size, false);
+            NativeImage image = new NativeImage(size, size, true);
             float cx = size / 2.0f;
             float cy = size / 2.0f;
             float r = size / 2.0f - 1.0f;
@@ -470,7 +485,9 @@ public class TextureLoaderUtility {
                         float dist = (float) Math.sqrt(d2);
                         float delta = r - dist;
                         int alpha = Math.max(0, Math.min(255, Math.round(Math.clamp(delta * 2.0f, 0.0f, 1.0f) * 255)));
-                        image.setPixel(x, y, (alpha << 24) | 0xFFFFFF);
+                        image.setPixel(x, y, alpha > 0 ? ((alpha << 24) | 0xFFFFFF) : 0);
+                    } else {
+                        image.setPixel(x, y, 0);
                     }
                 }
             }
@@ -662,9 +679,12 @@ public class TextureLoaderUtility {
             RaveX.LOGGER.warn("[TextureLoaderUtility] Failed to load marker: {}", e.getMessage());
         }
 
-        for (String hudName : new String[]{"coords", "tps", "indicators", "currency", "media", "cooldown", "inventory", "chat", "serverbrand", "waypoint", "fps", "arraylist"}) {
+        for (String hudName : new String[]{"coords", "tps", "indicators", "currency", "media", "cooldown", "inventory", "chat", "serverbrand", "waypoint", "fps", "arraylist", "speedometer"}) {
             getHudIconWhite(hudName);
         }
+        getPotionIcon();
+        getUserIcon();
+        getClockIcon();
 
         try {
             Render2DUtility.prewarmGuiShapes();
@@ -762,7 +782,7 @@ public class TextureLoaderUtility {
                 return false;
             }
             NativeImage image = NativeImage.read(stream);
-            image = downscaleTo(image, 16);
+            image = downscaleTo(image, ICON_SIZE);
             AbstractTexture tex = createLinearTexture(image);
             MinecraftWrapper.getWrapper().getTextureManager().register(id, tex);
             loaded.put(id, tex);
@@ -896,6 +916,394 @@ public class TextureLoaderUtility {
         DynamicTexture tex = new DynamicTexture(() -> "nearest_icon", image);
         applySampler(tex, FilterMode.NEAREST);
         return tex;
+    }
+
+    public static final Identifier POTION_FLASK_ICON = Identifier.fromNamespaceAndPath(NS, "hud_white/potion_flask");
+    public static final Identifier USER_HUD_ICON = Identifier.fromNamespaceAndPath(NS, "hud_white/user_hud");
+    public static final Identifier CLOCK_HUD_ICON = Identifier.fromNamespaceAndPath(NS, "hud_white/clock_hud");
+
+    private static final Map<String, Identifier> CRISP_ICON_CACHE = new HashMap<>();
+    private static final Map<String, byte[]> CRISP_ALPHA_SOURCES = new HashMap<>();
+    private static final Map<String, int[]> CRISP_SOURCE_DIMS = new HashMap<>();
+    private static final HashSet<String> CRISP_SOURCE_MISSING = new HashSet<>();
+
+    private static float sdfSeg(float px, float py, float ax, float ay, float bx, float by) {
+        float dx = bx - ax, dy = by - ay;
+        float lenSq = dx * dx + dy * dy;
+        float t = lenSq < 1e-5f ? 0f : Math.max(0f, Math.min(1f, ((px - ax) * dx + (py - ay) * dy) / lenSq));
+        float ex = px - (ax + t * dx), ey = py - (ay + t * dy);
+        return (float) Math.sqrt(ex * ex + ey * ey);
+    }
+
+    private static float sdfRoundRect(float px, float py, float cx, float cy, float hw, float hh, float r) {
+        float qx = Math.abs(px - cx) - (hw - r);
+        float qy = Math.abs(py - cy) - (hh - r);
+        float ox = Math.max(qx, 0f), oy = Math.max(qy, 0f);
+        return (float) Math.sqrt(ox * ox + oy * oy) + Math.min(Math.max(qx, qy), 0f) - r;
+    }
+
+    private static NativeImage buildPotionFlaskImage(int s) {
+        NativeImage img = new NativeImage(s, s, true);
+        float pad = Math.max(1.0f, s * 0.06f);
+        float inner = Math.max(4f, s - pad * 2f);
+        float sw = Math.max(0.052f, 0.85f / inner);
+        int ss = 4;
+        float invSs = 1f / ss;
+        for (int y = 0; y < s; y++) {
+            for (int x = 0; x < s; x++) {
+                float covAcc = 0f;
+                for (int sy = 0; sy < ss; sy++) {
+                    float py = y + (sy + 0.5f) * invSs;
+                    float v = (py - pad) / inner;
+                    for (int sx = 0; sx < ss; sx++) {
+                        float px = x + (sx + 0.5f) * invSs;
+                        float u = (px - pad) / inner;
+
+                        // Rim lip at top of flask
+                        float dRim = sdfRoundRect(u, v, 0.50f, 0.13f, 0.17f, Math.max(0.045f, sw * 0.85f), 0.035f);
+                        // Neck walls
+                        float dNeckL = sdfSeg(u, v, 0.40f, 0.16f, 0.40f, 0.36f) - sw;
+                        float dNeckR = sdfSeg(u, v, 0.60f, 0.16f, 0.60f, 0.36f) - sw;
+                        // Sloped flask body + rounded bottom corners + flat base
+                        float dSideL = sdfSeg(u, v, 0.40f, 0.36f, 0.16f, 0.81f) - sw;
+                        float dSideR = sdfSeg(u, v, 0.60f, 0.36f, 0.84f, 0.81f) - sw;
+                        float dCornerL = sdfSeg(u, v, 0.16f, 0.81f, 0.23f, 0.90f) - sw;
+                        float dCornerR = sdfSeg(u, v, 0.84f, 0.81f, 0.77f, 0.90f) - sw;
+                        float dBase = sdfSeg(u, v, 0.23f, 0.90f, 0.77f, 0.90f) - sw;
+
+                        float dOutline = Math.min(dRim, Math.min(Math.min(dNeckL, dNeckR),
+                            Math.min(Math.min(dSideL, dSideR), Math.min(dBase, Math.min(dCornerL, dCornerR)))));
+                        float outCov = Math.max(0f, Math.min(1f, 0.5f - dOutline * inner));
+
+                        // Bright filled liquid inside bottom half of flask
+                        float liqCov = 0f;
+                        if (v >= 0.54f && v <= 0.89f) {
+                            float t = Math.max(0f, Math.min(1f, (v - 0.36f) / (0.81f - 0.36f)));
+                            float leftU = 0.40f - t * (0.40f - 0.16f) + sw * 0.7f;
+                            float rightU = 0.60f + t * (0.84f - 0.60f) - sw * 0.7f;
+                            float dInX = Math.max(leftU - u, u - rightU);
+                            float dInY = Math.max(0.57f - v, v - 0.87f);
+                            float dLiq = Math.max(dInX, dInY);
+                            if (s >= 22) {
+                                float b1 = (float) Math.hypot(u - 0.43f, v - 0.71f) - 0.045f;
+                                float b2 = (float) Math.hypot(u - 0.58f, v - 0.77f) - 0.032f;
+                                dLiq = Math.max(dLiq, -Math.min(b1, b2));
+                            }
+                            liqCov = Math.max(0f, Math.min(1f, 0.5f - dLiq * inner)) * 0.84f;
+                        }
+                        covAcc += Math.max(outCov, liqCov);
+                    }
+                }
+                int a = Math.max(0, Math.min(255, Math.round((covAcc / (ss * ss)) * 255f)));
+                img.setPixel(x, y, a > 0 ? ((a << 24) | 0x00FFFFFF) : 0);
+            }
+        }
+        return img;
+    }
+
+    private static NativeImage buildUserImage(int s) {
+        NativeImage img = new NativeImage(s, s, true);
+        float pad = Math.max(1.0f, s * 0.06f);
+        float inner = Math.max(4f, s - pad * 2f);
+        int ss = 4;
+        float invSs = 1f / ss;
+        for (int y = 0; y < s; y++) {
+            for (int x = 0; x < s; x++) {
+                float covAcc = 0f;
+                for (int sy = 0; sy < ss; sy++) {
+                    float v = (y + (sy + 0.5f) * invSs - pad) / inner;
+                    for (int sx = 0; sx < ss; sx++) {
+                        float u = (x + (sx + 0.5f) * invSs - pad) / inner;
+                        float dHead = (float) Math.hypot(u - 0.50f, v - 0.29f) - 0.185f;
+                        float ex = (u - 0.50f) / 0.36f;
+                        float ey = (v - 0.86f) / 0.29f;
+                        float dBody = ((float) Math.sqrt(ex * ex + ey * ey) - 1f) * 0.30f;
+                        dBody = Math.max(dBody, v - 0.90f);
+                        float d = Math.min(dHead, dBody);
+                        covAcc += Math.max(0f, Math.min(1f, 0.5f - d * inner));
+                    }
+                }
+                int a = Math.max(0, Math.min(255, Math.round((covAcc / (ss * ss)) * 255f)));
+                img.setPixel(x, y, a > 0 ? ((a << 24) | 0x00FFFFFF) : 0);
+            }
+        }
+        return img;
+    }
+
+    private static NativeImage buildClockImage(int s) {
+        NativeImage img = new NativeImage(s, s, true);
+        float pad = Math.max(1.0f, s * 0.06f);
+        float inner = Math.max(4f, s - pad * 2f);
+        float sw = Math.max(0.062f, 0.90f / inner);
+        int ss = 4;
+        float invSs = 1f / ss;
+        for (int y = 0; y < s; y++) {
+            for (int x = 0; x < s; x++) {
+                float covAcc = 0f;
+                for (int sy = 0; sy < ss; sy++) {
+                    float v = (y + (sy + 0.5f) * invSs - pad) / inner;
+                    for (int sx = 0; sx < ss; sx++) {
+                        float u = (x + (sx + 0.5f) * invSs - pad) / inner;
+                        float rDist = (float) Math.hypot(u - 0.50f, v - 0.50f);
+                        float dRing = Math.abs(rDist - 0.40f) - sw;
+                        float dHand1 = sdfSeg(u, v, 0.50f, 0.50f, 0.50f, 0.24f) - sw * 0.88f;
+                        float dHand2 = sdfSeg(u, v, 0.50f, 0.50f, 0.69f, 0.59f) - sw * 0.88f;
+                        float d = Math.min(dRing, Math.min(dHand1, dHand2));
+                        covAcc += Math.max(0f, Math.min(1f, 0.5f - d * inner));
+                    }
+                }
+                int a = Math.max(0, Math.min(255, Math.round((covAcc / (ss * ss)) * 255f)));
+                img.setPixel(x, y, a > 0 ? ((a << 24) | 0x00FFFFFF) : 0);
+            }
+        }
+        return img;
+    }
+
+    public static Identifier getPotionIcon() {
+        if (!loaded.containsKey(POTION_FLASK_ICON)) {
+            AbstractTexture tex = createLinearTexture(buildPotionFlaskImage(48));
+            MinecraftWrapper.getWrapper().getTextureManager().register(POTION_FLASK_ICON, tex);
+            loaded.put(POTION_FLASK_ICON, tex);
+        }
+        return POTION_FLASK_ICON;
+    }
+
+    public static Identifier getUserIcon() {
+        if (!loaded.containsKey(USER_HUD_ICON)) {
+            AbstractTexture tex = createLinearTexture(buildUserImage(48));
+            MinecraftWrapper.getWrapper().getTextureManager().register(USER_HUD_ICON, tex);
+            loaded.put(USER_HUD_ICON, tex);
+        }
+        return USER_HUD_ICON;
+    }
+
+    public static Identifier getClockIcon() {
+        if (!loaded.containsKey(CLOCK_HUD_ICON)) {
+            AbstractTexture tex = createLinearTexture(buildClockImage(48));
+            MinecraftWrapper.getWrapper().getTextureManager().register(CLOCK_HUD_ICON, tex);
+            loaded.put(CLOCK_HUD_ICON, tex);
+        }
+        return CLOCK_HUD_ICON;
+    }
+
+    private static boolean loadCrispAlphaSource(String resourcePath) {
+        if (CRISP_ALPHA_SOURCES.containsKey(resourcePath)) return true;
+        if (CRISP_SOURCE_MISSING.contains(resourcePath)) return false;
+        try (InputStream stream = TextureLoaderUtility.class.getResourceAsStream(resourcePath)) {
+            if (stream == null) {
+                CRISP_SOURCE_MISSING.add(resourcePath);
+                return false;
+            }
+            NativeImage src = NativeImage.read(stream);
+            try {
+                int w = src.getWidth();
+                int h = src.getHeight();
+                byte[] alpha = new byte[w * h];
+                for (int y = 0; y < h; y++) {
+                    int row = y * w;
+                    for (int x = 0; x < w; x++) {
+                        alpha[row + x] = (byte) ((src.getPixel(x, y) >>> 24) & 0xFF);
+                    }
+                }
+                CRISP_ALPHA_SOURCES.put(resourcePath, alpha);
+                CRISP_SOURCE_DIMS.put(resourcePath, new int[]{w, h});
+                return true;
+            } finally {
+                src.close();
+            }
+        } catch (Exception e) {
+            CRISP_SOURCE_MISSING.add(resourcePath);
+            RaveX.LOGGER.warn("[TextureLoaderUtility] Failed to read crisp icon source {}: {}", resourcePath, e.getMessage());
+            return false;
+        }
+    }
+
+    @Nullable
+    private static Identifier getCrispProceduralIcon(String kind, int devSize) {
+        String key = "proc_" + kind + "_" + devSize;
+        Identifier cached = CRISP_ICON_CACHE.get(key);
+        if (cached != null) return cached;
+        NativeImage img = switch (kind) {
+            case "potion" -> buildPotionFlaskImage(devSize);
+            case "user" -> buildUserImage(devSize);
+            case "clock" -> buildClockImage(devSize);
+            default -> null;
+        };
+        if (img == null) return null;
+        AbstractTexture tex = createLinearTexture(img);
+        Identifier id = Identifier.fromNamespaceAndPath(NS, "crisp/" + key);
+        MinecraftWrapper.getWrapper().getTextureManager().register(id, tex);
+        CRISP_ICON_CACHE.put(key, id);
+        return id;
+    }
+
+    @Nullable
+    private static Identifier getCrispMaskIcon(String resourcePath, int devSize) {
+        String safeName = resourcePath.replace("/assets/ravex/textures/", "")
+            .replace(".png", "").replace('/', '_').replaceAll("[^a-z0-9_]", "");
+        String key = "png_" + safeName + "_" + devSize;
+        Identifier cached = CRISP_ICON_CACHE.get(key);
+        if (cached != null) return cached;
+        if (!loadCrispAlphaSource(resourcePath)) return null;
+
+        byte[] srcAlpha = CRISP_ALPHA_SOURCES.get(resourcePath);
+        int[] dims = CRISP_SOURCE_DIMS.get(resourcePath);
+        int sw = dims[0];
+        int sh = dims[1];
+
+        // Reserve a clean 1..2px transparent margin around the icon so edge strokes never clip
+        int pad = Math.max(1, Math.round(devSize * 0.05f));
+        int inner = Math.max(4, devSize - pad * 2);
+        NativeImage dst = new NativeImage(devSize, devSize, true);
+        dst.fillRect(0, 0, devSize, devSize, 0);
+
+        // Two-pass area average with peak-coverage normalization so thin line-art icons
+        // (Combat, Render, Player, Movement, World, Search) render crisp & bright like filled icons
+        float[] covGrid = new float[inner * inner];
+        float maxCov = 0f;
+        for (int dy = 0; dy < inner; dy++) {
+            int sy0 = dy * sh / inner;
+            int sy1 = Math.max(sy0 + 1, Math.min(sh, (dy + 1) * sh / inner));
+            for (int dx = 0; dx < inner; dx++) {
+                int sx0 = dx * sw / inner;
+                int sx1 = Math.max(sx0 + 1, Math.min(sw, (dx + 1) * sw / inner));
+
+                long sumA = 0;
+                int count = 0;
+                for (int sy = sy0; sy < sy1; sy++) {
+                    int row = sy * sw;
+                    for (int sx = sx0; sx < sx1; sx++) {
+                        sumA += (srcAlpha[row + sx] & 0xFF);
+                        count++;
+                    }
+                }
+                float cov = count > 0 ? (float) (sumA / (count * 255.0)) : 0f;
+                covGrid[dy * inner + dx] = cov;
+                if (cov > maxCov) maxCov = cov;
+            }
+        }
+
+        boolean thinLineArt = maxCov > 0.02f && maxCov < 0.88f;
+        float normDenom = Math.max(0.42f, maxCov);
+        double gain = thinLineArt ? 1.24 : 1.12;
+        double gamma = thinLineArt ? 0.58 : 0.72;
+
+        for (int dy = 0; dy < inner; dy++) {
+            for (int dx = 0; dx < inner; dx++) {
+                float cov = covGrid[dy * inner + dx];
+                if (cov > 0.002f) {
+                    double norm = Math.min(1.0, (cov / normDenom) * gain);
+                    double shaped = Math.pow(norm, gamma);
+                    int outA = Math.max(0, Math.min(255, (int) Math.round(shaped * 255.0)));
+                    dst.setPixel(dx + pad, dy + pad, outA > 0 ? ((outA << 24) | 0x00FFFFFF) : 0);
+                } else {
+                    dst.setPixel(dx + pad, dy + pad, 0);
+                }
+            }
+        }
+
+        AbstractTexture tex = createLinearTexture(dst);
+        Identifier id = Identifier.fromNamespaceAndPath(NS, "crisp/" + key);
+        MinecraftWrapper.getWrapper().getTextureManager().register(id, tex);
+        CRISP_ICON_CACHE.put(key, id);
+        return id;
+    }
+
+    private static void blitExactDeviceIcon(net.minecraft.client.gui.GuiGraphics g, Identifier tex,
+                                            float x, float y, float size, int devSize, int color) {
+        if (tex == null) return;
+        int a = (color >>> 24) & 0xFF;
+        if (a == 0 || size <= 0.5f) return;
+        var pose = g.pose();
+        float[] base = Render2DUtility.getGuiUnitDeviceScale();
+        boolean axisAligned = pose.m00 > 0.01f && pose.m11 > 0.01f
+            && Math.abs(pose.m01) < 1e-3f && Math.abs(pose.m10) < 1e-3f;
+        if (axisAligned) {
+            float kx = pose.m00 * base[0];
+            float ky = pose.m11 * base[1];
+            float devCx = (pose.m00 * (x + size * 0.5f) + pose.m20) * base[0];
+            float devCy = (pose.m11 * (y + size * 0.5f) + pose.m21) * base[1];
+            int snapDevX = Math.round(devCx - devSize * 0.5f);
+            int snapDevY = Math.round(devCy - devSize * 0.5f);
+            float localX = (snapDevX / base[0] - pose.m20) / pose.m00;
+            float localY = (snapDevY / base[1] - pose.m21) / pose.m11;
+            pose.pushMatrix();
+            pose.translate(localX, localY);
+            pose.scale(1f / kx, 1f / ky);
+            g.blit(net.minecraft.client.renderer.RenderPipelines.GUI_TEXTURED, tex,
+                0, 0, 0f, 0f, devSize, devSize, devSize, devSize, color);
+            pose.popMatrix();
+        } else {
+            pose.pushMatrix();
+            pose.translate(x, y);
+            pose.scale(size / devSize, size / devSize);
+            g.blit(net.minecraft.client.renderer.RenderPipelines.GUI_TEXTURED, tex,
+                0, 0, 0f, 0f, devSize, devSize, devSize, devSize, color);
+            pose.popMatrix();
+        }
+    }
+
+    private static int computeIconDevSize(net.minecraft.client.gui.GuiGraphics g, float size) {
+        float effScale = Render2DUtility.getEffectiveDeviceScale(g);
+        return Math.max(10, Math.min(128, Math.round(size * effScale)));
+    }
+
+    public static void drawCrispCategoryIcon(net.minecraft.client.gui.GuiGraphics g, String category,
+                                             float x, float y, float size, int color) {
+        if ("Custom".equals(category)) category = "Misc";
+        int devSize = computeIconDevSize(g, size);
+        String resPath = CLASSPATH_PREFIX + category.toLowerCase() + ".png";
+        Identifier tex = getCrispMaskIcon(resPath, devSize);
+        if (tex == null) {
+            tex = getCrispMaskIcon(CLASSPATH_PREFIX + "misc.png", devSize);
+        }
+        blitExactDeviceIcon(g, tex, x, y, size, devSize, color);
+    }
+
+    public static void drawCrispPaletteIcon(net.minecraft.client.gui.GuiGraphics g,
+                                            float x, float y, float size, int color) {
+        int devSize = computeIconDevSize(g, size);
+        Identifier tex = getCrispMaskIcon(CLASSPATH_PREFIX + "hud/palette.png", devSize);
+        blitExactDeviceIcon(g, tex, x, y, size, devSize, color);
+    }
+
+    public static void drawCrispSearchIcon(net.minecraft.client.gui.GuiGraphics g,
+                                           float x, float y, float size, int color) {
+        int devSize = computeIconDevSize(g, size);
+        Identifier tex = getCrispMaskIcon(CLASSPATH_PREFIX + "search.png", devSize);
+        blitExactDeviceIcon(g, tex, x, y, size, devSize, color);
+    }
+
+    public static void drawCrispHudIcon(net.minecraft.client.gui.GuiGraphics g, Identifier hudIconId,
+                                        float x, float y, float size, int color) {
+        if (hudIconId == null) return;
+        int devSize = computeIconDevSize(g, size);
+        Identifier tex = null;
+        if (POTION_FLASK_ICON.equals(hudIconId)) {
+            tex = getCrispProceduralIcon("potion", devSize);
+        } else if (USER_HUD_ICON.equals(hudIconId)) {
+            tex = getCrispProceduralIcon("user", devSize);
+        } else if (CLOCK_HUD_ICON.equals(hudIconId)) {
+            tex = getCrispProceduralIcon("clock", devSize);
+        } else {
+            String path = hudIconId.getPath();
+            String hudName = null;
+            if (path.startsWith("hud_white/")) {
+                hudName = path.substring("hud_white/".length());
+            } else if (path.startsWith("hud/")) {
+                hudName = path.substring("hud/".length());
+            }
+            if (hudName != null && !hudName.isEmpty()) {
+                tex = getCrispMaskIcon(CLASSPATH_PREFIX + "hud/" + hudName + ".png", devSize);
+            }
+        }
+        if (tex != null) {
+            blitExactDeviceIcon(g, tex, x, y, size, devSize, color);
+        } else {
+            int isz = Math.max(1, Math.round(size));
+            g.blit(net.minecraft.client.renderer.RenderPipelines.GUI_TEXTURED, hudIconId,
+                Math.round(x), Math.round(y), 0f, 0f, isz, isz, isz, isz, color);
+        }
     }
 
     private static AbstractTexture createLinearTexture(NativeImage image) {

@@ -201,7 +201,7 @@ public class ModuleButton {
     public int getLayoutHeight(int panelWidth) {
         if (lastRevealH < 0.005f) return 0;
         int btnH = (int) ModuleManager.get(ClickGui.class).buttonHeight;
-        int row = Math.max(0, Math.round((btnH + 2) * lastRevealH));
+        int row = Math.max(0, Math.round((btnH + 3) * lastRevealH));
         if (!parameterElements.isEmpty() && expandAnim > 0.0001f) {
             row += Math.round(getExpandedHeight(panelWidth) * lastRevealH);
         }
@@ -209,24 +209,25 @@ public class ModuleButton {
     }
 
     public int getExpandedHeight(int panelWidth) {
+        int paramW = Math.max(40, panelWidth - 12);
         int h = 0;
         for (ParameterElement pe : parameterElements) {
             if (pe.getParameter().isVisible() || pe.getExpandAnimProgress() > 0.001f) {
-                h += pe.getHeight();
+                h += pe.getHeight(paramW);
             }
         }
-        return (int) ((Math.min(h, MAX_INLINE_HEIGHT) + 4) * expandAnim);
+        return (int) ((Math.min(h, MAX_INLINE_HEIGHT) + 6) * expandAnim);
     }
 
     public boolean onInlineScroll(double mouseX, double mouseY, double amount, int x, int y, int width) {
-        int paramW = width - 6;
+        int paramW = Math.max(40, width - 12);
         int scrollOffset = Math.round(inlineScrollAnim);
-        int pY = y + 2 - scrollOffset;
+        int pY = y + 3 - scrollOffset;
 
         int fullH = 0;
         for (ParameterElement pe : parameterElements) {
             if (pe.getParameter().isVisible() || pe.getExpandAnimProgress() > 0.001f) {
-                fullH += pe.getHeight();
+                fullH += pe.getHeight(paramW);
             }
         }
         int maxScroll = Math.max(0, fullH - MAX_INLINE_HEIGHT);
@@ -236,11 +237,11 @@ public class ModuleButton {
         boolean listScrolled = Math.abs(inlineScrollTarget - prev) > 0.01f;
 
         boolean paramConsumed = false;
-        pY = y + 2 - scrollOffset;
+        pY = y + 3 - scrollOffset;
         for (ParameterElement pe : parameterElements) {
             if (!pe.getParameter().isVisible() && pe.getExpandAnimProgress() < 0.001f) continue;
-            int pHeight = pe.getHeight();
-            if (pe.mouseScrolled(mouseX, mouseY, amount, x + 1, pY, paramW, pHeight)) {
+            int pHeight = pe.getHeight(paramW);
+            if (pe.mouseScrolled(mouseX, mouseY, amount, x + 6, pY, paramW, pHeight)) {
                 paramConsumed = true;
             }
             pY += pHeight;
@@ -259,9 +260,9 @@ public class ModuleButton {
             return;
         }
         int btnH = (int) ModuleManager.get(ClickGui.class).buttonHeight;
-        int btnRadius = Math.min((int) ModuleManager.get(ClickGui.class).cornerRadius, btnH / 2);
-        int btnX = x + 2;
-        int btnW = width - 4;
+        int btnRadius = Math.min(5, btnH / 2);
+        int btnX = x + 4;
+        int btnW = width - 8;
 
         boolean inRect = lastRevealH > 0.55f
             && mouseX >= btnX && mouseX <= btnX + btnW && mouseY >= currentY && mouseY <= currentY + btnH
@@ -336,30 +337,62 @@ public class ModuleButton {
         boolean scaled = pressScale < 0.999f || revealAnimating;
 
         int activeColor = ColorUtility.getActiveColor();
-        int btnAlpha = Math.round((int) ModuleManager.get(ClickGui.class).buttonOpacity * lastRevealH);
-        int disabledBg = ColorUtility.withAlpha(0x252530, btnAlpha);
+        int cfgBtnOp = (int) ModuleManager.get(ClickGui.class).buttonOpacity;
+        int baseCardAlpha = Math.round(Math.max(10, Math.min(48, cfgBtnOp)) * lastRevealH);
+        int disabledBg = ColorUtility.withAlpha(0xFFFFFF, baseCardAlpha);
+
+        boolean hasParams = !module.getParameters().isEmpty();
+        if (hasParams) {
+            float targetExpand = expanded ? 1.0f : 0.0f;
+            float speed = expanded ? 11f : 9f;
+            float expandStep = 1f - (float) Math.exp(-getFrameDt() * speed);
+            expandAnim += (targetExpand - expandAnim) * expandStep;
+            if (Math.abs(targetExpand - expandAnim) < 0.0005f) {
+                expandAnim = targetExpand;
+            }
+        } else {
+            expandAnim = 0f;
+        }
+        int expandedH = (hasParams && expandAnim > 0.002f) ? getExpandedHeight(width) : 0;
 
         int mergedBg = disabledBg;
         if (enableAnim > 0.01f) {
-            int enableAlpha = (int) (enableAnim * Math.min(255, btnAlpha * 3));
+            int enableAlpha = Math.round(enableAnim * 66f * lastRevealH);
             mergedBg = ColorUtility.overlay(mergedBg, ColorUtility.withAlpha(activeColor, enableAlpha));
         }
-        if (hoverProgress > 0.01f && enableAnim < 0.01f) {
-            int hoverAlpha = (int) (hoverProgress * Math.min(30, btnAlpha / 2));
+        if (hoverProgress > 0.01f) {
+            int hoverAlpha = Math.round(hoverProgress * (enableAnim > 0.5f ? 22f : 16f) * lastRevealH);
             mergedBg = ColorUtility.overlay(mergedBg, ColorUtility.withAlpha(0xFFFFFFFF, hoverAlpha));
         }
         float flash = updateFlash();
         if (flash > 0.003f) {
-            int flashAlpha = (int) (flash * Math.min(40, btnAlpha / 3));
+            int flashAlpha = Math.round(flash * 28f * lastRevealH);
             mergedBg = ColorUtility.overlay(mergedBg, ColorUtility.withAlpha(activeColor, flashAlpha));
         }
         if (pressEased > 0.01f) {
-            int pressAlpha = (int) (pressEased * 45);
+            int pressAlpha = (int) (pressEased * 32);
             mergedBg = ColorUtility.overlay(mergedBg, ColorUtility.withAlpha(0x000000, pressAlpha));
         }
 
+        // Draw unified rounded container when expanded, preserving Acrylic Blur translucency behind header & settings
+        if (expandedH > 2) {
+            int cardH = btnH + expandedH;
+            boolean acrylicOn = ClickGui.isAcrylicBlurEnabled();
+            int cardAlpha = Math.round((acrylicOn ? 56f : 168f) * Math.min(1f, expandAnim * 1.4f) * lastRevealH);
+            int cardBg = ColorUtility.withAlpha(acrylicOn ? 0x0C0F1A : 0x191C2B, cardAlpha);
+            ravex.utility.render.KawaseBlur.drawRoundedSolid(graphics, btnX, currentY, btnW, cardH, btnRadius, cardBg);
+            var cgOut = ModuleManager.get(ClickGui.class);
+            if (!acrylicOn && cgOut != null && cgOut.outlines) {
+                int outCol = cgOut.outlineColor;
+                int outA = Math.round(((outCol >>> 24) & 0xFF) * expandAnim * lastRevealH);
+                if (outA > 1) {
+                    ravex.utility.render.KawaseBlur.drawRoundedOutline(graphics, btnX, currentY, btnW, cardH, btnRadius, 0.85f,
+                        ColorUtility.withAlpha(outCol, outA));
+                }
+            }
+        }
+
         // centered scale keeps the plate inside the rounded bounds
-        // layout keeps full size, list never jumps while pressed
         float shakeX = updateShake();
         boolean shaking = shakeX != 0f;
         float pressCx = btnX + btnW / 2f;
@@ -367,7 +400,7 @@ public class ModuleButton {
         if (scaled || shaking) {
             graphics.pose().pushMatrix();
             if (revealAnimating) {
-                float slideX = (1f - lastRevealH) * -8f;
+                float slideX = (1f - lastRevealH) * -6f;
                 float scaleY = Math.max(0.06f, lastRevealH);
                 graphics.pose().translate(btnX + slideX, currentY);
                 graphics.pose().scale(1f, scaleY);
@@ -383,21 +416,8 @@ public class ModuleButton {
             }
         }
 
-        // plain rounded path while animating, pixel perfect otherwise
-        if (scaled || shaking) {
-            Render2DUtility.drawRound(graphics, btnX, currentY, btnW, btnH, btnRadius, mergedBg);
-        } else {
-            Render2DUtility.drawPixelPerfectRound(graphics, btnX, currentY, btnW, btnH, btnRadius, mergedBg);
-        }
-        if (ModuleManager.get(ClickGui.class).buttonOutlines) {
-            int outlineCol = ModuleManager.get(ClickGui.class).outlineColor;
-            if (scaled || shaking) {
-                Render2DUtility.drawSmoothRoundOutline(graphics, btnX, currentY, btnW, btnH, btnRadius, 1, outlineCol);
-            } else {
-                // same snap as the body, border sits exactly on the edge
-                Render2DUtility.drawPixelPerfectRoundBorder(graphics, btnX, currentY, btnW, btnH, btnRadius, 1, outlineCol);
-            }
-        }
+        // Clean borderless rounded module card (no outline boxes around module buttons)
+        ravex.utility.render.KawaseBlur.drawRoundedSolid(graphics, btnX, currentY, btnW, btnH, btnRadius, mergedBg);
 
         if (hovered) {
             hoverGlow = Math.min(1.0f, hoverGlow + 0.12f);
@@ -417,7 +437,7 @@ public class ModuleButton {
             }
         }
         if (hoverGlow > 0.01f) {
-            int alpha = (int) (hoverGlow * 125);
+            int alpha = (int) (hoverGlow * 65);
             int whiteGlow = ColorUtility.withAlpha(0xFFFFFFFF, alpha);
             glowRenderer.render(graphics, btnX, currentY, btnW, btnH, btnRadius,
                 (float) circleX, (float) circleY, 26.0f, 13.0f, whiteGlow);
@@ -425,16 +445,15 @@ public class ModuleButton {
 
         if (searchMatchAnim > 0.01f) {
             float mEase = searchMatchAnim * searchMatchAnim * (3f - 2f * searchMatchAnim);
-            int searchBg = ColorUtility.withAlpha(activeColor, Math.round(32 * mEase * lastRevealH));
-            Render2DUtility.drawRound(graphics, btnX, currentY, btnW, btnH, btnRadius, searchBg);
+            int searchBg = ColorUtility.withAlpha(activeColor, Math.round(30 * mEase * lastRevealH));
+            ravex.utility.render.KawaseBlur.drawRoundedSolid(graphics, btnX, currentY, btnW, btnH, btnRadius, searchBg);
             int barH = Math.max(4, Math.round((btnH - 6) * mEase));
             int barY = currentY + (btnH - barH) / 2;
             ravex.utility.render.KawaseBlur.drawRoundedSolid(graphics, btnX + 2, barY, 2, barH, 1,
                 ColorUtility.withAlpha(activeColor, Math.round(230 * mEase * lastRevealH)));
         }
 
-        int baseColor = ColorUtility.interpolate(0xFFB0B0C0, activeColor, enableAnim);
-        // label brightens with hoverProgress, not the hover flag
+        int baseColor = ColorUtility.interpolate(0xFFC8CFE2, 0xFFFFFFFF, enableAnim);
         int textColor = ColorUtility.interpolate(baseColor, 0xFFFFFFFF, AnimationUtility.Easing.CUBIC_OUT.apply(hoverProgress));
         if (searchMatchAnim > 0.01f) {
             textColor = ColorUtility.interpolate(textColor, 0xFFF2F6FF, searchMatchAnim * 0.45f);
@@ -471,7 +490,7 @@ public class ModuleButton {
         }
 
         int textY = currentY + (btnH - FontRenderUtility.getFontHeight()) / 2 + 1;
-        int textX = x + (int) ModuleManager.get(ravex.modules.client.Settings.class).moduleTextX;
+        int textX = btnX + 7;
 
         float bindingEase = AnimationUtility.Easing.CUBIC_OUT.apply(bindingShowAnim);
         float nameAlpha = (1f - bindingEase) * lastRevealH;
@@ -480,7 +499,7 @@ public class ModuleButton {
             if (searchQuery != null && !searchQuery.isEmpty() && !module.getName().isEmpty()) {
                 renderHighlightedName(graphics, displayName, textX, textY, nameColor, searchQuery, nameAlpha);
             } else {
-                FontRenderUtility.drawString(graphics, displayName, textX, textY, nameColor, true);
+                FontRenderUtility.drawString(graphics, displayName, textX, textY, nameColor, false);
             }
 
             float bindEase = AnimationUtility.Easing.CUBIC_OUT.apply(bindAnim);
@@ -488,8 +507,8 @@ public class ModuleButton {
             if (!bindSuffix.isEmpty() && bindAlpha > 0.01f) {
                 int suffixX = textX + FontRenderUtility.getStringWidth(displayName)
                     + (int) ((1f - bindEase) * 4f + (1f - ClickGUI.bindReveal) * 4f);
-                int bindColor = ColorUtility.withAlpha(textColor, (int) (bindAlpha * 255));
-                FontRenderUtility.drawString(graphics, bindSuffix, suffixX, textY, bindColor, true);
+                int bindColor = ColorUtility.withAlpha(0xFF9EA6BE, (int) (bindAlpha * 255));
+                FontRenderUtility.drawString(graphics, bindSuffix, suffixX, textY, bindColor, false);
             }
         }
 
@@ -500,110 +519,70 @@ public class ModuleButton {
             }
         }
 
-        boolean hasParams = !module.getParameters().isEmpty();
+        // Crisp 2K-sharp pixel-snapped "..." settings dots
         if (hasParams && ModuleManager.get(ClickGui.class).showGear) {
-            Identifier settingsTex = ravex.utility.render.TextureLoaderUtility.getSettingsWhiteTexture();
-            if (settingsTex == null) settingsTex = ravex.utility.render.TextureLoaderUtility.getSettingsTexture();
-            if (settingsTex != null) {
-                int iconSize = 10;
-                int iconX = x + width - iconSize - 8;
-                int iconY = currentY + (btnH - iconSize) / 2;
-                float openProgress = AnimationUtility.Easing.CUBIC_OUT.apply(expandAnim);
-                float angle = openProgress * 90f + module.getGearAngle();
-                var pose = graphics.pose();
-                if (Math.abs(angle) > 0.01f) {
-                    pose.pushMatrix();
-                    pose.translate(iconX + iconSize / 2f, iconY + iconSize / 2f);
-                    pose.rotate(angle * (float)Math.PI / 180f);
-                    pose.translate(-(iconX + iconSize / 2f), -(iconY + iconSize / 2f));
-                    graphics.blit(settingsTex, iconX, iconY, iconX + iconSize, iconY + iconSize, 0.0f, 1.0f, 0.0f, 1.0f);
-                    pose.popMatrix();
-                } else {
-                    graphics.blit(settingsTex, iconX, iconY, iconX + iconSize, iconY + iconSize, 0.0f, 1.0f, 0.0f, 1.0f);
-                }
-            } else {
-                String indicator = expanded ? "-" : "+";
-                FontRenderUtility.drawString(graphics, indicator, x + width - 12, textY, 0xFF7A7A8A, true);
+            int dotColBase = ColorUtility.interpolate(0xFFB4BED8, 0xFFFFFFFF, Math.max(hoverProgress, enableAnim * 0.75f));
+            if (expandAnim > 0.05f) {
+                dotColBase = ColorUtility.interpolate(dotColBase, ColorUtility.setAlpha(activeColor, 255), expandAnim * 0.8f);
             }
-        }
-
-        Identifier modIcon = ravex.utility.render.TextureLoaderUtility.getModuleIcon(module.getName());
-        if (modIcon != null) {
-            int iconSize = 14;
-            int iconX = x + width - iconSize - 4;
-            int iconY = currentY + btnH - iconSize - 2;
-            graphics.blit(modIcon, iconX, iconY, iconX + iconSize, iconY + iconSize, 0.0f, 1.0f, 0.0f, 1.0f);
+            int dotCol = ColorUtility.withAlpha(dotColBase, Math.round(255 * lastRevealH));
+            float dotRadius = 1.25f;
+            float dotCy = currentY + btnH * 0.5f;
+            float rightDotCx = btnX + btnW - 7.0f;
+            for (int d = 0; d < 3; d++) {
+                float cx = rightDotCx - (2 - d) * 4.4f;
+                Render2DUtility.drawPixelPerfectCircle(graphics, cx, dotCy, dotRadius, dotCol);
+            }
         }
 
         if (scaled || shaking) {
             graphics.pose().popMatrix();
         }
 
-        currentY += btnH + 2;
+        currentY += btnH;
 
-        if (hasParams) {
-            float targetExpand = expanded ? 1.0f : 0.0f;
-            float speed = expanded ? 9f : 5f;
-            float expandStep = 1f - (float) Math.exp(-getFrameDt() * speed);
-            expandAnim += (targetExpand - expandAnim) * expandStep;
-            if (Math.abs(targetExpand - expandAnim) < 0.00001f) {
-                expandAnim = targetExpand;
+        if (expandedH > 0) {
+            // Subtle divider separating module header and its settings inside the unified card
+            graphics.fill(btnX + 5, currentY, btnX + btnW - 5, currentY + 1,
+                ColorUtility.withAlpha(0xFFFFFF, Math.round(18 * expandAnim * lastRevealH)));
+
+            int paramW = Math.max(40, width - 12);
+            int paramAreaH = 0;
+            for (ParameterElement pe : parameterElements) {
+                if (pe.getParameter().isVisible() || pe.getExpandAnimProgress() > 0.001f) {
+                    paramAreaH += pe.getHeight(paramW);
+                }
             }
-            if (expandAnim > 0.0f) {
-                int paramAreaH = 0;
-                int paramW = width - 6;
-                for (ParameterElement pe : parameterElements) {
-                    if (pe.getParameter().isVisible() || pe.getExpandAnimProgress() > 0.001f) {
-                        paramAreaH += pe.getHeight();
-                    }
-                }
-                int actualH = getExpandedHeight(width);
-                int bgCol = ColorUtility.withAlpha(0x0A0A14, Math.max(btnAlpha / 2, 24));
-                Render2DUtility.drawRound(graphics, x + 3, currentY, width - 6, actualH, Math.max(4, btnRadius - 2), bgCol);
 
-                int accentH = (int) (actualH * expandAnim);
-                if (accentH > 1) {
-                    int barColor = ColorUtility.withAlpha(activeColor, (int) (expandAnim * 150));
-                    Render2DUtility.drawRound(graphics, x + 5, currentY + 1, 2, accentH, 1, barColor);
+            inlineScrollAnim = inlineScrollTarget;
+            int scrollOffset = Math.round(inlineScrollAnim);
+            int pY = currentY + 3 - scrollOffset;
+            int visTop = currentY + 1;
+            int visBot = currentY + expandedH - 2;
+            Render2DUtility.pushScissor(graphics, btnX + 1, currentY + 1, btnW - 2, Math.max(1, expandedH - 2));
+            for (ParameterElement pe : parameterElements) {
+                if (!pe.getParameter().isVisible() && pe.getExpandAnimProgress() < 0.001f) continue;
+                int pHeight = pe.getHeight(paramW);
+                int pBot = pY + pHeight;
+                if (pBot > visTop && pY < visBot) {
+                    pe.render(graphics, x + 6, pY, paramW, pHeight, mouseX, mouseY);
                 }
-
-                inlineScrollAnim = inlineScrollTarget;
-                int scrollOffset = Math.round(inlineScrollAnim);
-                int pY = currentY + 2 - scrollOffset;
-                int visTop = currentY + 2;
-                int visBot = currentY + actualH - 2;
-                Render2DUtility.pushScissor(graphics, x + 3, currentY, width - 6, actualH);
-                for (ParameterElement pe : parameterElements) {
-                    if (!pe.getParameter().isVisible() && pe.getExpandAnimProgress() < 0.001f) continue;
-                    int pHeight = pe.getHeight();
-                    int pBot = pY + pHeight;
-                    if (pBot > visTop && pY < visBot) {
-                        float oldExpand = expandAnim;
-                        expandAnim = 1.0f;
-                        pe.render(graphics, x + 5, pY, paramW, pHeight, mouseX, mouseY);
-                        expandAnim = oldExpand;
-                    }
-                    pY += pHeight;
-                }
-
-                int maxScroll = Math.max(0, paramAreaH - MAX_INLINE_HEIGHT);
-                if (maxScroll > 0) {
-                    int sbX = x + width - 5;
-                    int sbY = currentY + 2;
-                    int sbH = actualH - 4;
-                    float ratio = sbH / (float) paramAreaH;
-                    int thumbH = Math.max(8, (int) (sbH * ratio));
-                    int thumbY = sbY + (int) ((sbH - thumbH) * (inlineScrollAnim / maxScroll));
-                    graphics.fill(sbX, sbY, sbX + 2, sbY + sbH, 0x1515152A);
-                    graphics.fill(sbX, thumbY, sbX + 2, thumbY + thumbH, ColorUtility.withAlpha(0xFFFFFFFF, 40));
-                }
-
-                Render2DUtility.popScissor(graphics);
-                currentY += actualH;
+                pY += pHeight;
             }
-        } else {
-            expandAnim += (0.0f - expandAnim) * (1f - (float) Math.exp(-getFrameDt() * 5f));
-            if (expandAnim < 0.0001f) expandAnim = 0.0f;
+
+            int maxScroll = Math.max(0, paramAreaH - MAX_INLINE_HEIGHT);
+            if (maxScroll > 0) {
+                int sbX = btnX + btnW - 3;
+                int sbY = currentY + 3;
+                int sbH = Math.max(4, expandedH - 6);
+                float ratio = sbH / (float) paramAreaH;
+                int thumbH = Math.max(8, (int) (sbH * ratio));
+                int thumbY = sbY + (int) ((sbH - thumbH) * (inlineScrollAnim / maxScroll));
+                graphics.fill(sbX, sbY, sbX + 2, sbY + sbH, 0x16FFFFFF);
+                graphics.fill(sbX, thumbY, sbX + 2, thumbY + thumbH, ColorUtility.withAlpha(0xFFFFFFFF, 72));
+            }
+
+            Render2DUtility.popScissor(graphics);
         }
 
         // same value the panel height math uses
@@ -715,13 +694,13 @@ public class ModuleButton {
                 }
             } else if (expanded) {
                 int scrollOffset = Math.round(inlineScrollAnim);
-                int pY = currentY + btnH + gap - scrollOffset;
-                int paramW = width - 6;
+                int pY = currentY + btnH + 3 - scrollOffset;
+                int paramW = Math.max(40, width - 12);
                 for (ParameterElement pe : parameterElements) {
                     if (!pe.getParameter().isVisible() && pe.getExpandAnimProgress() < 0.001f) continue;
-                    int pH = pe.getHeight();
-                    if (mouseX >= x + 4 && mouseX <= x + 4 + paramW && mouseY >= pY && mouseY <= pY + pH) {
-                        if (pe.mouseClicked(mouseX, mouseY, button, x + 4, pY, paramW, pH)) {
+                    int pH = pe.getHeight(paramW);
+                    if (mouseX >= x + 6 && mouseX <= x + 6 + paramW && mouseY >= pY && mouseY <= pY + pH) {
+                        if (pe.mouseClicked(mouseX, mouseY, button, x + 6, pY, paramW, pH)) {
                             currentYOut[0] = currentY + advanceY;
                             return true;
                         }

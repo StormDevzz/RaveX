@@ -189,12 +189,13 @@ public class ClickGUI extends Screen {
     @Override
     protected void init() {
         int panelW = (int) ModuleManager.get(ravex.modules.client.ClickGui.class).panelWidth;
-        int spacing = 10;
+        int spacing = 8;
         int num = panels.size();
 
         float totalW = num * panelW + (num - 1) * spacing;
         float startX = Math.max(10, (this.width - totalW) / 2f);
-        float startY = Math.max(65, (this.height - Math.min(this.height * 0.75f, getMaxPanelHeight())) / 2f);
+        float maxVisH = Math.min(this.height * 0.68f, getMaxPanelHeight());
+        float startY = Math.max(38, (this.height - maxVisH - 22) / 2f);
         this.panelStartY = (int) startY;
 
         Map<String, double[]> layout = LayoutManager.INSTANCE.load();
@@ -250,39 +251,40 @@ public class ClickGUI extends Screen {
     }
 
     private int getToolbarHeight() {
-        return (int)(20 * Math.max(0.65f, getResponsiveScale()));
+        return 18;
     }
 
     private int getToolbarY() {
-        return Math.max(4, panelStartY - getToolbarHeight() - 14);
+        return 10;
     }
 
     private int getSearchBarHeight() {
-        return 20;
+        return 22;
     }
 
     private int getSearchBarWidth() {
         float expandEase = searchExpandAnim * searchExpandAnim * (3f - 2f * searchExpandAnim);
-        int targetW = Math.round(AnimationUtility.lerp(184f, 246f, expandEase));
+        int targetW = Math.round(AnimationUtility.lerp(168f, 182f, expandEase));
         return Math.min(targetW, Math.max(120, this.width - 60));
     }
 
     private int getSearchBarY() {
-        int openOffset = (int)((1f - searchBarOpenAnim) * -18f);
-        return Math.max(4, getToolbarY() - getSearchBarHeight() - 8) + openOffset;
+        int openOffset = Math.round((1f - Math.min(1f, Math.max(0f, searchBarOpenAnim))) * 16f);
+        boolean tips = ModuleManager.get(ravex.modules.client.ClickGui.class).showTips;
+        int bottomReserve = tips ? 74 : 50;
+        return Math.max(36, this.height - bottomReserve) + openOffset;
     }
 
     private int[] getToolbarLayout() {
-        float btnScale = Math.max(0.65f, getResponsiveScale());
-        int mgH = (int)(20 * btnScale);
-        int mgGap = (int)(40 * btnScale);
+        int mgH = getToolbarHeight();
+        int mgGap = 8;
         String[] labs = { ravex.utility.misc.LanguageUtility.t("gui_macros"), ravex.utility.misc.LanguageUtility.t("gui_profiles"), ravex.utility.misc.LanguageUtility.t("gui_configs"), ravex.utility.misc.LanguageUtility.t("gui_reset"), ravex.utility.misc.LanguageUtility.t("gui_hud") };
-        int textPad = 12;
+        int textPad = 10;
         int maxTextW = 0;
         for (String lab : labs) {
             maxTextW = Math.max(maxTextW, FontRenderUtility.getStringWidth(lab));
         }
-        int mgW = Math.max((int)(44 * btnScale), maxTextW + textPad * 2);
+        int mgW = Math.max(46, maxTextW + textPad * 2);
         int totalBtnW = 5 * mgW + 4 * mgGap;
         int mgX = (this.width - totalBtnW) / 2;
         int mgY = getToolbarY();
@@ -317,12 +319,6 @@ public class ClickGUI extends Screen {
         boolean inWorld = MinecraftWrapper.getWrapper().getLevel() != null;
         if (!inWorld) {
             this.renderPanorama(graphics, partialTicks);
-        } else if (!ClickGui.isAcrylicBlurEnabled()) {
-            try {
-                this.renderBlurredBackground(graphics);
-            } catch (IllegalStateException ignored) {
-                // blur already applied this frame by another source
-            }
         }
     }
 
@@ -343,27 +339,20 @@ public class ClickGUI extends Screen {
 
         boolean drawBg = ModuleManager.get(ravex.modules.client.ClickGui.class).drawBackground;
         if (drawBg) {
-            int bgOpacity = (int) ModuleManager.get(ravex.modules.client.ClickGui.class).backgroundOpacity;
-            int start = ColorUtility.withAlpha(0x0A0A14, bgOpacity);
-            int end = ColorUtility.withAlpha(0x14141E, bgOpacity);
-            graphics.fillGradient(0, 0, this.width, this.height, start, end);
-
             long glowNow = System.currentTimeMillis();
             if (closing) {
-                float p = Math.min(1f, (glowNow - closingStartTime) / 160f);
+                float p = Math.min(1f, (glowNow - closingStartTime) / 140f);
                 glowAnim = 1f - AnimationUtility.Easing.QUINT_IN.apply(p);
             } else {
-                float p = Math.min(1f, (glowNow - initTime) / 520f);
+                float p = Math.min(1f, (glowNow - initTime) / 220f);
                 glowAnim = AnimationUtility.Easing.CUBIC_OUT.apply(p);
             }
-            float pulse = 0.88f + 0.12f * (float) Math.sin(glowNow * 0.0018);
-            int accent = ColorUtility.getActiveColor();
-            int glowA = (int) (Math.min(140, bgOpacity + 60) * glowAnim * pulse);
-            int glowBottom = this.height + (int) ((1f - glowAnim) * 44f);
-            graphics.fillGradient(0, glowBottom - 200, this.width, glowBottom,
-                    ColorUtility.withAlpha(accent, 0), ColorUtility.withAlpha(accent, glowA));
-            graphics.fillGradient(0, glowBottom - 120, this.width, glowBottom,
-                    ColorUtility.withAlpha(accent, 0), ColorUtility.withAlpha(accent, glowA / 2));
+            int bgOpacity = Math.round((int) ModuleManager.get(ravex.modules.client.ClickGui.class).backgroundOpacity * glowAnim);
+            if (bgOpacity > 1) {
+                int start = ColorUtility.withAlpha(0x0A0C15, bgOpacity);
+                int end = ColorUtility.withAlpha(0x0E101C, Math.min(255, bgOpacity + 16));
+                graphics.fillGradient(0, 0, this.width, this.height, start, end);
+            }
         }
 
         if (ModuleManager.isEnabled(ravex.modules.client.GuiParticles.class)) {
@@ -457,20 +446,19 @@ public class ClickGUI extends Screen {
             int[] bxArr   = { mgX, mgX + mgW + mgGap, mgX + 2 * (mgW + mgGap), mgX + 3 * (mgW + mgGap), mgX + 4 * (mgW + mgGap) };
             boolean[] hovArr = { macrosHovered, profilesHovered, configsHovered, resetLayoutHovered, hudEditorHovered };
 
-            int btnR = Math.min(8, mgH / 2);
+            int btnR = 5;
             long hoverNow = System.currentTimeMillis();
             for (int i = 0; i < 5; i++) {
                 int bx  = bxArr[i];
                 boolean h = hovArr[i];
 
-                // Responsive spring-feel tween: crisp ease-out on enter, velvety glide on exit
                 float hoverTarget = h ? 1f : 0f;
                 if (hoverTarget != toolbarHoverTarget[i]) {
                     toolbarHoverTarget[i] = hoverTarget;
                     toolbarHoverFrom[i] = toolbarHover[i];
                     toolbarHoverStart[i] = hoverNow;
                 }
-                float hoverDur = hoverTarget > 0f ? 165f : 230f;
+                float hoverDur = hoverTarget > 0f ? 140f : 190f;
                 float hoverProgress = Math.min(1f, (hoverNow - toolbarHoverStart[i]) / hoverDur);
                 float eased = hoverTarget > 0f
                     ? (1f - (float) Math.pow(1f - hoverProgress, 3))
@@ -478,73 +466,26 @@ public class ClickGUI extends Screen {
                 toolbarHover[i] = toolbarHoverFrom[i] + (hoverTarget - toolbarHoverFrom[i]) * eased;
                 float hv = toolbarHover[i];
 
-                float liftY = -2.2f * hv;
-                float btnScale = 1.0f + 0.05f * hv;
-                float btnCx = bx + mgW * 0.5f;
-                float btnCy = mgY + mgH * 0.5f;
-
-                var tbPose = graphics.pose();
-                tbPose.pushMatrix();
-                if (hv > 0.002f) {
-                    tbPose.translate(btnCx, btnCy + liftY);
-                    tbPose.scale(btnScale, btnScale);
-                    tbPose.translate(-btnCx, -btnCy);
-                }
-
-                // Soft outer accent aura halo on hover
-                if (hv > 0.01f) {
-                    ravex.utility.render.KawaseBlur.drawRoundedOutline(
-                        graphics, bx - 1, mgY - 1, mgW + 2, mgH + 2, btnR + 1, 1.8f,
-                        ColorUtility.applyAlpha(ColorUtility.withAlpha(cachedActiveColor, 72), hv * toolbarAnim));
-                }
-
                 boolean tbBlurred = ClickGui.isAcrylicBlurEnabled()
                     && ravex.utility.render.KawaseBlur.drawAcrylic(graphics, bx, mgY, mgW, mgH, btnR, toolbarAnim);
-                int baseTint = tbBlurred ? 0x620A0C14 : 0xA80A0C14;
-                int hoverTint = ColorUtility.withAlpha(cachedActiveColor, tbBlurred ? 82 : 112);
-                int bg = ColorUtility.interpolate(baseTint, hoverTint, hv * 0.85f);
-                ravex.utility.render.KawaseBlur.drawRoundedSolid(graphics, bx, mgY, mgW, mgH, btnR, ColorUtility.applyAlpha(bg, toolbarAnim));
+                int baseBg = tbBlurred ? 0x98141622 : 0xD8141622;
+                int hoverBg = ColorUtility.overlay(baseBg, ColorUtility.withAlpha(cachedActiveColor, Math.round(58 * hv)));
+                ravex.utility.render.KawaseBlur.drawRoundedSolid(graphics, bx, mgY, mgW, mgH, btnR,
+                    ColorUtility.applyAlpha(hoverBg, toolbarAnim));
 
-                // Subtle top glass sheen highlight sweeping in on hover
-                if (hv > 0.01f) {
-                    int sheenW = Math.max(8, Math.round((mgW - 8) * (0.45f + 0.55f * hv)));
-                    int sheenX = bx + (mgW - sheenW) / 2;
-                    ravex.utility.render.KawaseBlur.drawRoundedSolid(
-                        graphics, sheenX, mgY + 1, sheenW, 2, 1,
-                        ColorUtility.applyAlpha(ColorUtility.withAlpha(0xFFFFFF, 68), hv * toolbarAnim));
-                }
-
-                // Expanding glowing accent indicator pill along bottom edge from center outward
-                if (hv > 0.02f) {
-                    int barW = Math.max(4, Math.round((mgW - 14) * hv));
-                    int barX = bx + (mgW - barW) / 2;
-                    int barY = mgY + mgH - 2;
-                    ravex.utility.render.KawaseBlur.drawRoundedSolid(
-                        graphics, barX, barY, barW, 2, 1,
-                        ColorUtility.applyAlpha(ColorUtility.withAlpha(cachedActiveColor, 235), hv * toolbarAnim));
-                }
-
-                if (ModuleManager.get(ClickGui.class).buttonOutlines || hv > 0.02f) {
-                    int idleBorder = ModuleManager.get(ClickGui.class).buttonOutlines
-                        ? ModuleManager.get(ClickGui.class).outlineColor
-                        : 0x00FFFFFF;
-                    int borderCol = ColorUtility.interpolate(
-                        idleBorder,
-                        ColorUtility.withAlpha(ColorUtility.brighter(cachedActiveColor, 0.35f), 235),
-                        hv
-                    );
-                    ravex.utility.render.KawaseBlur.drawRoundedOutline(graphics, bx, mgY, mgW, mgH, btnR, 1.0f + 0.25f * hv,
+                var tbCg = ModuleManager.get(ravex.modules.client.ClickGui.class);
+                if (tbCg != null && tbCg.outlines) {
+                    int borderCol = ColorUtility.interpolate(tbCg.outlineColor, ColorUtility.withAlpha(cachedActiveColor, 175), hv);
+                    ravex.utility.render.KawaseBlur.drawRoundedOutline(graphics, bx, mgY, mgW, mgH, btnR, 1.0f,
                         ColorUtility.applyAlpha(borderCol, toolbarAnim));
                 }
 
                 int textW = FontRenderUtility.getStringWidth(labArr[i]);
-                int textY = mgY + (mgH - FontRenderUtility.getFontHeight()) / 2;
+                int textY = mgY + (mgH - FontRenderUtility.getFontHeight()) / 2 + 1;
                 int textX = bx + (mgW - textW) / 2;
-                int textColor = ColorUtility.interpolate(0xFF9498AC, 0xFFFFFFFF, hv);
+                int textColor = ColorUtility.interpolate(0xFFBAC2D8, 0xFFFFFFFF, hv);
                 FontRenderUtility.drawString(graphics, labArr[i], textX, textY,
-                        ColorUtility.applyAlpha(textColor, toolbarAnim), hv > 0.25f);
-
-                tbPose.popMatrix();
+                        ColorUtility.applyAlpha(textColor, toolbarAnim), false);
             }
         } else {
             for (int i = 0; i < 5; i++) {
@@ -699,55 +640,21 @@ public class ClickGUI extends Screen {
     private void renderBeginnerTips(GuiGraphics graphics) {
         boolean show = ModuleManager.get(ravex.modules.client.ClickGui.class).showTips;
         float target = (show && !closing) ? 1f : 0f;
-        tipsAnim += (target - tipsAnim) * 0.12f;
+        tipsAnim += (target - tipsAnim) * 0.14f;
         if (Math.abs(target - tipsAnim) < 0.004f) tipsAnim = target;
         if (tipsAnim < 0.02f) return;
 
-        boolean showGear = ModuleManager.get(ravex.modules.client.ClickGui.class).showGear;
-        float gearTarget = showGear ? 1f : 0f;
-        gearTipAnim += (gearTarget - gearTipAnim) * 0.12f;
-        if (Math.abs(gearTarget - gearTipAnim) < 0.004f) gearTipAnim = gearTarget;
+        String line1 = ravex.utility.misc.LanguageUtility.t("gui_tip_toggle") + "  ·  " + ravex.utility.misc.LanguageUtility.t("gui_tip_settings");
+        String line2 = ravex.utility.misc.LanguageUtility.t("gui_tip_bind");
 
-        String title = ravex.utility.misc.LanguageUtility.t("gui_tips_title");
-        String toggleTip = ravex.utility.misc.LanguageUtility.t("gui_tip_toggle");
-        String settingsTip = ravex.utility.misc.LanguageUtility.t("gui_tip_settings");
-        String bindTip = ravex.utility.misc.LanguageUtility.t("gui_tip_bind");
-        String gearTip = ravex.utility.misc.LanguageUtility.t("gui_tip_gear");
+        int baseY = getSearchBarY() + getSearchBarHeight() + 6;
+        int col1 = ColorUtility.withAlpha(0xFFD0D6E8, Math.round(185 * tipsAnim));
+        int col2 = ColorUtility.withAlpha(0xFFB4BCCF, Math.round(155 * tipsAnim));
 
-        int lineH = FontRenderUtility.getFontHeight() + 3;
-        int padX = 6;
-        int padY = 6;
-        int titleH = FontRenderUtility.getFontHeight() + 4;
-        int maxW = FontRenderUtility.getStringWidth(title);
-        maxW = Math.max(maxW, FontRenderUtility.getStringWidth(toggleTip));
-        maxW = Math.max(maxW, FontRenderUtility.getStringWidth(settingsTip));
-        maxW = Math.max(maxW, FontRenderUtility.getStringWidth(bindTip));
-        if (gearTipAnim > 0.02f) {
-            maxW = Math.max(maxW, FontRenderUtility.getStringWidth(gearTip));
-        }
-        int panelH = Math.round(padY + titleH + 3 * lineH + lineH * gearTipAnim + padY);
-        int px = 6;
-        int py = this.height - panelH - 6;
-        if (px < 0) px = 0;
-        if (py < 0) py = 0;
-
-        int a = (int)(tipsAnim * 255);
-        int titleCol = ColorUtility.withAlpha(0xFFFFFFFF, a);
-        int textCol = ColorUtility.withAlpha(0xFFE8E8F0, a);
-        int ly = py + padY;
-        FontRenderUtility.drawString(graphics, title, px + padX, ly, titleCol, true);
-        ly += titleH;
-        FontRenderUtility.drawString(graphics, toggleTip, px + padX, ly, textCol, true);
-        ly += lineH;
-        FontRenderUtility.drawString(graphics, settingsTip, px + padX, ly, textCol, true);
-        ly += lineH;
-        FontRenderUtility.drawString(graphics, bindTip, px + padX, ly, textCol, true);
-        ly += lineH;
-        if (gearTipAnim > 0.02f) {
-            int gearA = (int)(tipsAnim * gearTipAnim * 255);
-            int gearCol = ColorUtility.withAlpha(0xFFE8E8F0, gearA);
-            FontRenderUtility.drawString(graphics, gearTip, px + padX, ly, gearCol, true);
-        }
+        int w1 = FontRenderUtility.getStringWidth(line1);
+        int w2 = FontRenderUtility.getStringWidth(line2);
+        FontRenderUtility.drawString(graphics, line1, (this.width - w1) / 2, baseY, col1, true);
+        FontRenderUtility.drawString(graphics, line2, (this.width - w2) / 2, baseY + FontRenderUtility.getFontHeight() + 2, col2, true);
     }
 
     private void renderSearchBar(GuiGraphics graphics, int mouseX, int mouseY) {
@@ -774,53 +681,38 @@ public class ClickGUI extends Screen {
         int barY = getSearchBarY();
         int barW = getSearchBarWidth();
         int barX = (this.width - barW) / 2;
-        int radius = 10;
+        int radius = 6;
 
         int pAlpha = (int) ModuleManager.get(ravex.modules.client.ClickGui.class).panelOpacity;
         int active = ColorUtility.getActiveColor();
+        Render2DUtility.drawNineSliceShadow(graphics, barX, barY, barW, barH, radius, 5,
+            ColorUtility.withAlpha(0x000000, Math.round(68 * openA)));
         boolean searchBlurred = ClickGui.isAcrylicBlurEnabled()
             && ravex.utility.render.KawaseBlur.drawAcrylic(graphics, barX, barY, barW, barH, radius, openA);
-        float tintScale = searchBlurred ? 0.62f : 1.0f;
-        int bgAlpha = (int)(AnimationUtility.lerp(pAlpha * tintScale, Math.min(pAlpha * tintScale + 22f, 255f), focusEase) * openA);
-        int barBg = ColorUtility.withAlpha(ColorUtility.PANEL_BODY_END, Math.max(38, bgAlpha));
+        int bgAlpha = Math.round((searchBlurred ? Math.max(96, Math.round(pAlpha * 0.60f)) : Math.max(205, pAlpha)) * openA);
+        int barBg = ColorUtility.withAlpha(0x141622, bgAlpha);
         ravex.utility.render.KawaseBlur.drawRoundedSolid(graphics, barX, barY, barW, barH, radius, barBg);
 
-        if (focusEase > 0.01f) {
-            int haloAlpha = Math.round(54 * focusEase * openA);
-            ravex.utility.render.KawaseBlur.drawRoundedOutline(graphics, barX - 1, barY - 1, barW + 2, barH + 2, radius + 1, 1.5f,
-                ColorUtility.withAlpha(active, haloAlpha));
+        var sbCg = ModuleManager.get(ravex.modules.client.ClickGui.class);
+        if (sbCg != null && sbCg.outlines) {
+            int borderCol = ColorUtility.interpolate(sbCg.outlineColor, ColorUtility.setAlpha(active, 195), focusEase);
+            ravex.utility.render.KawaseBlur.drawRoundedOutline(graphics, barX, barY, barW, barH, radius, 1.0f,
+                ColorUtility.applyAlpha(borderCol, openA));
         }
 
-        int borderCol = ColorUtility.interpolate(0xFFFFFFFF, ColorUtility.setAlpha(active, 255), 0.35f + 0.65f * focusEase);
-        int borderA = (int) (AnimationUtility.lerp(68, 230, focusEase) * openA);
-        ravex.utility.render.KawaseBlur.drawRoundedOutline(graphics, barX, barY, barW, barH, radius, 1.0f,
-            ColorUtility.withAlpha(borderCol, borderA));
-
-        if (focusEase > 0.02f) {
-            int underlineW = Math.round((barW - 28) * focusEase);
-            if (underlineW > 2) {
-                int ux = barX + (barW - underlineW) / 2;
-                int ua = Math.round(185 * focusEase * openA);
-                ravex.utility.render.KawaseBlur.drawRoundedSolid(graphics, ux, barY + barH - 2, underlineW, 1, 1,
-                    ColorUtility.withAlpha(active, ua));
-            }
-        }
-
-        int iconSize = 13;
-        Identifier searchTex = ravex.utility.render.TextureLoaderUtility.getSearchWhiteTexture();
-        if (searchTex != null) {
+        int iconSize = 12;
+        if (openA > 0.04f) {
             float iconCx = barX + 9 + iconSize * 0.5f;
             float iconCy = barY + barH * 0.5f;
             float iconScale = 1.0f + 0.07f * focusEase;
             int tintedIcon = ColorUtility.interpolate(0xFFB6BED0, ColorUtility.setAlpha(active, 255), focusEase * 0.75f);
-            int iconColor = ColorUtility.withAlpha(tintedIcon, (int) (AnimationUtility.lerp(155, 255, focusEase) * openA));
+            int iconColor = ColorUtility.withAlpha(tintedIcon, (int) (AnimationUtility.lerp(175, 255, focusEase) * openA));
             var pose = graphics.pose();
             pose.pushMatrix();
             pose.translate(iconCx, iconCy);
             pose.scale(iconScale, iconScale);
             pose.translate(-iconSize * 0.5f, -iconSize * 0.5f);
-            graphics.blit(net.minecraft.client.renderer.RenderPipelines.GUI_TEXTURED, searchTex,
-                0, 0, 0f, 0f, iconSize, iconSize, iconSize, iconSize, iconColor);
+            ravex.utility.render.TextureLoaderUtility.drawCrispSearchIcon(graphics, 0f, 0f, iconSize, iconColor);
             pose.popMatrix();
         }
 
@@ -1547,17 +1439,20 @@ public class ClickGUI extends Screen {
     public static void drawDescriptionBackground(GuiGraphics graphics, int x, int y, int w, int h, float alpha, boolean allowBlur) {
         if (alpha <= 0f || w <= 0 || h <= 0) return;
         ClickGui cfg = ModuleManager.get(ClickGui.class);
-        int radius = Math.min(6, Math.min(w, h) / 2);
+        int radius = Math.min(5, Math.min(w, h) / 2);
+        Render2DUtility.drawNineSliceShadow(graphics, x, y, w, h, radius, 4,
+            ColorUtility.withAlpha(0x000000, Math.round(62 * alpha)));
         boolean blurred = allowBlur && ravex.utility.render.KawaseBlur.drawAcrylic(graphics, x, y, w, h, radius, alpha);
-        int rawAlpha = (int) (cfg.descriptionOpacity * alpha * DESCRIPTION_BG_ALPHA_SCALE);
-        int bgAlpha = blurred ? Math.max((int) (54f * alpha), Math.round(rawAlpha * 0.66f)) : rawAlpha;
-        if (bgAlpha > 0) {
-            ravex.utility.render.KawaseBlur.drawRoundedSolid(graphics, x, y, w, h, radius,
-                ColorUtility.setAlpha(0x000A0C16, Math.min(255, bgAlpha)));
-        }
+        int bgAlpha = blurred ? Math.round(145 * alpha) : Math.round(226 * alpha);
+        ravex.utility.render.KawaseBlur.drawRoundedSolid(graphics, x, y, w, h, radius,
+            ColorUtility.setAlpha(0x00141622, Math.min(255, bgAlpha)));
         if (cfg.outlines) {
-            ravex.utility.render.KawaseBlur.drawRoundedOutline(graphics, x, y, w, h, radius, 1.0f,
-                ColorUtility.applyAlpha(cfg.outlineColor, Math.min(1.0f, alpha * 0.72f)));
+            int outCol = cfg.outlineColor;
+            int outA = Math.round(((outCol >>> 24) & 0xFF) * alpha);
+            if (outA > 1) {
+                ravex.utility.render.KawaseBlur.drawRoundedOutline(graphics, x, y, w, h, radius, 1.0f,
+                    ColorUtility.withAlpha(outCol, outA));
+            }
         }
     }
 

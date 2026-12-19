@@ -27,18 +27,25 @@ public class MixinLivingEntityTravel {
         if (mc.player == null) return;
 
         if ((Object) this != mc.player) return;
-        if (!Modules.enabled(KillAura.class) || !KillAura.hasSilentRotations()) return;
-        KillAura ka = Modules.get(KillAura.class);
-        if (ka == null || !ka.freeLook) return;
+
+        boolean kaActive = Modules.enabled(KillAura.class) && KillAura.hasSilentRotations()
+            && Modules.get(KillAura.class) != null && Modules.get(KillAura.class).freeLook;
+        boolean scaffoldActive = !kaActive && ravex.modules.world.Scaffold.shouldCorrectMovement();
+        if (!kaActive && !scaffoldActive) return;
 
         LocalPlayer player = mc.player;
         ravexTravelSavedYaw   = player.getYRot();
         ravexTravelSavedPitch = player.getXRot();
-        player.setYRot(KillAura.silentRotation.yaw);
-        player.setXRot(KillAura.silentRotation.pitch);
+        if (kaActive) {
+            player.setYRot(KillAura.silentRotation.yaw);
+            player.setXRot(KillAura.silentRotation.pitch);
+        } else {
+            player.setYRot(ravex.modules.world.Scaffold.silentRotation.yaw);
+            player.setXRot(ravex.modules.world.Scaffold.silentRotation.pitch);
+        }
         ravexTravelModified = true;
 
-        if (Modules.enabled(ravex.modules.movement.Speed.class) && mc.options != null) {
+        if (kaActive && Modules.enabled(ravex.modules.movement.Speed.class) && mc.options != null) {
             float forward = 0.0f;
             if (mc.options.keyUp.isDown()) forward++;
             if (mc.options.keyDown.isDown()) forward--;

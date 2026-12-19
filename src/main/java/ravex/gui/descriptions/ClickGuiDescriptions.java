@@ -144,7 +144,6 @@ public class ClickGuiDescriptions {
         DESCRIPTIONS.put("SafeWalk", "Safe walk");
 
 
-        DESCRIPTIONS.put("ShieldFucker", "Break shields");
         DESCRIPTIONS.put("KillEffects", "Death effects");
         DESCRIPTIONS.put("AntiQuit", "No leaving");
         DESCRIPTIONS.put("DeathText", "Death message");

@@ -84,6 +84,40 @@ public class LanguageUtility {
         en.put("baseplace_no_crystals", "[BasePlace] No end crystals in inventory");
         en.put("desc_KillAura", "Attack enemies");
         en.put("desc_mode_Mode_Snap2", "Alternative to Snap (aim at target)");
+        en.put("desc_mode_ColorMode_Static", "Single solid accent color");
+        en.put("desc_mode_ColorMode_Fade", "Smooth brightness pulsing of Color1");
+        en.put("desc_mode_ColorMode_Rainbow", "Animated rainbow accent cycle");
+        en.put("desc_mode_ColorMode_DoubleColor", "Smooth gradient between Color1 and Color2");
+        en.put("desc_param_ClickGui_Background", "Dim the game screen behind the GUI");
+        en.put("desc_param_ClickGui_AcrylicBlur", "Frosted glass blur behind panels");
+        en.put("desc_param_ClickGui_ColorMode", "Accent color animation style");
+        en.put("desc_param_ClickGui_Speed", "Speed of animated accent colors");
+        en.put("desc_param_ClickGui_Color1", "Primary GUI accent color");
+        en.put("desc_param_ClickGui_Color2", "Secondary accent color for DoubleColor mode");
+        en.put("desc_param_ClickGui_BgOpacity", "Darkness of the screen backdrop");
+        en.put("desc_param_ClickGui_PanelOpacity", "Transparency of category panels");
+        en.put("desc_param_ClickGui_ButtonOpacity", "Base opacity of module buttons");
+        en.put("desc_param_ClickGui_Outlines", "Draw outlines around panels and controls");
+        en.put("desc_param_ClickGui_OutlineColor", "Color and opacity of GUI outlines");
+        en.put("desc_param_ClickGui_ButtonHeight", "Height of each module button row");
+        en.put("desc_param_ClickGui_PanelWidth", "Width of category panels");
+        en.put("desc_param_ClickGui_CornerRadius", "Corner roundness of GUI panels");
+        en.put("desc_param_ClickGui_ModuleCounter", "Show enabled/total count in panel headers");
+        en.put("desc_param_ClickGui_ShowImage", "Display companion image in the GUI corner");
+        en.put("desc_param_ClickGui_ImageType", "Select which companion image to show");
+        en.put("desc_param_ClickGui_GuiScale", "Overall scale of the ClickGUI");
+        en.put("desc_param_ClickGui_GearSpeed", "Rotation speed of the settings indicator");
+        en.put("desc_param_ClickGui_OptionAnimation", "Animate opening and toggling settings");
+        en.put("desc_param_ClickGui_OptionSmooth", "Speed of setting animations");
+        en.put("desc_param_ClickGui_WheelControl", "Adjust sliders and modes with the mouse wheel");
+        en.put("desc_param_ClickGui_TooltipSpeed", "Fade speed of hover description tooltips");
+        en.put("desc_param_ClickGui_DescOpacity", "Background opacity of description tooltips");
+        en.put("desc_param_ClickGui_TooltipOffsetX", "Horizontal offset of hover tooltips from cursor");
+        en.put("desc_param_ClickGui_TooltipOffsetY", "Vertical offset of hover tooltips from cursor");
+        en.put("desc_param_ClickGui_ShowToolbar", "Show top navigation toolbar in ClickGUI");
+        en.put("desc_param_ClickGui_DescriptionPanel", "Show descriptions in a fixed panel instead of cursor tooltip");
+        en.put("desc_param_ClickGui_ShowGear", "Show settings indicator dots on module buttons");
+        en.put("desc_param_ClickGui_ShowTips", "Show shortcut hints at the bottom of the GUI");
         en.put("desc_mode_Mode_NoClick", "No clicks while moving");
         en.put("desc_mode_YawMode_Spin", "Constantly spins the aim");
         en.put("desc_mode_YawMode_Jitter", "Flips the aim left and right");
@@ -300,6 +334,7 @@ public class LanguageUtility {
         en.put("desc_Skeleton", "Show bodies");
         en.put("desc_ChatHud", "Chat overlay");
         en.put("desc_CooldownsHud", "Show cooldowns");
+        en.put("desc_PotionsHud", "Active potion effects and timers");
         en.put("desc_IndicatorsHud", "Health, armor, TPS, speed and KB indicators");
         en.put("desc_Radar", "Minimap with entity dots");
         en.put("desc_InvPreviewHud", "Preview items");
@@ -579,6 +614,40 @@ public class LanguageUtility {
         ru.put("baseplace_no_crystals", "[BasePlace] В инвентаре нет кристаллов Края");
         ru.put("desc_KillAura", "Атака врагов");
         ru.put("desc_mode_Mode_Snap2", "Альтернатива Snap (наводись на цель)");
+        ru.put("desc_mode_ColorMode_Static", "Один статичный акцентный цвет");
+        ru.put("desc_mode_ColorMode_Fade", "Плавное переливание яркости Color1");
+        ru.put("desc_mode_ColorMode_Rainbow", "Плавная смена радужного акцента");
+        ru.put("desc_mode_ColorMode_DoubleColor", "Плавный переход между Color1 и Color2");
+        ru.put("desc_param_ClickGui_Background", "Затемнять фон игры за меню");
+        ru.put("desc_param_ClickGui_AcrylicBlur", "Эффект размытия матового стекла за панелями");
+        ru.put("desc_param_ClickGui_ColorMode", "Режим анимации акцентного цвета GUI");
+        ru.put("desc_param_ClickGui_Speed", "Скорость анимации акцентного цвета");
+        ru.put("desc_param_ClickGui_Color1", "Основной акцентный цвет интерфейса");
+        ru.put("desc_param_ClickGui_Color2", "Второй цвет для режима DoubleColor");
+        ru.put("desc_param_ClickGui_BgOpacity", "Прозрачность затемнения фона экрана");
+        ru.put("desc_param_ClickGui_PanelOpacity", "Прозрачность панелей категорий");
+        ru.put("desc_param_ClickGui_ButtonOpacity", "Базовая прозрачность кнопок модулей");
+        ru.put("desc_param_ClickGui_Outlines", "Включить обводки панелей и элементов GUI");
+        ru.put("desc_param_ClickGui_OutlineColor", "Цвет и прозрачность обводки в GUI");
+        ru.put("desc_param_ClickGui_ButtonHeight", "Высота кнопок модулей в панелях");
+        ru.put("desc_param_ClickGui_PanelWidth", "Ширина панелей категорий");
+        ru.put("desc_param_ClickGui_CornerRadius", "Скругление углов панелей GUI");
+        ru.put("desc_param_ClickGui_ModuleCounter", "Показывать счётчик включённых модулей в шапке");
+        ru.put("desc_param_ClickGui_ShowImage", "Показывать картинку-компаньона в углу меню");
+        ru.put("desc_param_ClickGui_ImageType", "Выбор картинки-компаньона");
+        ru.put("desc_param_ClickGui_GuiScale", "Общий масштаб интерфейса ClickGUI");
+        ru.put("desc_param_ClickGui_GearSpeed", "Скорость вращения индикатора настроек");
+        ru.put("desc_param_ClickGui_OptionAnimation", "Плавная анимация раскрытия и переключения настроек");
+        ru.put("desc_param_ClickGui_OptionSmooth", "Скорость анимации элементов настроек");
+        ru.put("desc_param_ClickGui_WheelControl", "Изменять слайдеры и режимы колёсиком мыши");
+        ru.put("desc_param_ClickGui_TooltipSpeed", "Скорость появления всплывающих описаний");
+        ru.put("desc_param_ClickGui_DescOpacity", "Прозрачность фона подсказок с описанием");
+        ru.put("desc_param_ClickGui_TooltipOffsetX", "Смещение подсказки от курсора по горизонтали");
+        ru.put("desc_param_ClickGui_TooltipOffsetY", "Смещение подсказки от курсора по вертикали");
+        ru.put("desc_param_ClickGui_ShowToolbar", "Показывать верхнюю панель быстрого доступа");
+        ru.put("desc_param_ClickGui_DescriptionPanel", "Показывать описание в закреплённой панели вместо курсора");
+        ru.put("desc_param_ClickGui_ShowGear", "Показывать точки-индикаторы настроек у модулей");
+        ru.put("desc_param_ClickGui_ShowTips", "Показывать подсказки по управлению внизу меню");
         ru.put("desc_mode_Mode_NoClick", "В движении кликать нельзя");
         ru.put("desc_mode_YawMode_Spin", "Постоянно крутит взгляд");
         ru.put("desc_mode_YawMode_Jitter", "Кидает взгляд влево-вправо");
@@ -794,6 +863,7 @@ public class LanguageUtility {
         ru.put("desc_Skeleton", "Показать тела");
         ru.put("desc_ChatHud", "Оверлей чата");
         ru.put("desc_CooldownsHud", "Кулдауны предметов");
+        ru.put("desc_PotionsHud", "Активные эффекты зелий и таймеры");
         ru.put("desc_IndicatorsHud", "Индикаторы здоровья, брони, TPS, скорости и KB");
         ru.put("desc_Radar", "Мини-карта с точками сущностей");
         ru.put("desc_InvPreviewHud", "Превью инвентаря");
@@ -1152,6 +1222,20 @@ public class LanguageUtility {
         key = "hud_desc_" + moduleName;
         result = t(key);
         if (!result.equals(key)) return result;
+        return null;
+    }
+
+    public static String getParamDescription(String moduleName, String paramName) {
+        if (moduleName != null && paramName != null) {
+            String key = "desc_param_" + moduleName + "_" + paramName;
+            String result = t(key);
+            if (!result.equals(key)) return result;
+        }
+        if (paramName != null) {
+            String key = "desc_param_" + paramName;
+            String result = t(key);
+            if (!result.equals(key)) return result;
+        }
         return null;
     }
 

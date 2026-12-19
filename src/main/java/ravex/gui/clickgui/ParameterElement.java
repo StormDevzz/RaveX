@@ -42,6 +42,35 @@ public class ParameterElement {
     private double lastSliderValue = Double.NaN;
     private int lastRowX = 0, lastRowY = 0, lastRowW = 0, lastRowH = 0;
     private int lastValX = 0, lastValY = 0, lastValW = 0, lastValH = 0;
+    private int lastWidth = 114;
+    private boolean draggingSv = false;
+    private boolean draggingHue = false;
+    private boolean draggingAlpha = false;
+    private float inlineHue = 0.58f;
+    private float inlineSat = 0.74f;
+    private float inlineVal = 0.97f;
+    private float inlineAlpha = 1.0f;
+    private int lastSyncedColor = 0;
+
+    // Smooth mode-switch sliding pill & per-chip animation state
+    private float modePillX = -1f;
+    private float modePillY = -1f;
+    private float modePillW = -1f;
+    private long lastChipAnimNanos = 0L;
+    private final java.util.Map<String, Float> chipAnim = new java.util.HashMap<>();
+
+    private static final float CHIP_SCALE = 0.85f;
+    private static final int CHIP_H = 12;
+    private static final int CHIP_GAP_X = 3;
+    private static final int CHIP_GAP_Y = 2;
+    private static final int INLINE_COLOR_H = 103;
+
+    // Shared color clipboard across all modules in ClickGUI
+    private static Integer copiedColorArgb = null;
+    private static boolean copiedColorTheme = false;
+    private static boolean copiedColorRainbow = false;
+    private long copyFlashUntilMs = 0L;
+    private long pasteFlashUntilMs = 0L;
 
     public ParameterElement(Parameter<?> parameter, String moduleName) {
         this.parameter = parameter;
@@ -129,20 +158,132 @@ public class ParameterElement {
     }
 
     public int getHeight() {
+        return getHeight(lastWidth);
+    }
+
+    public int getHeight(int availW) {
         updateAnimations();
+        if (availW > 20) lastWidth = availW;
         if (!parameter.isVisible() && expandAnimProgress < 0.001f) return 0;
-        int baseH = 22;
-        if (parameter instanceof NumberParameter) {
-            baseH = 28;
-        }
+        int w = Math.max(40, lastWidth);
+        int baseH = 20;
         int extraH = 0;
-        if (parameter instanceof ModeParameter mp) {
-            extraH = 18 * mp.getModes().size();
+        if (parameter instanceof BooleanParameter) {
+            baseH = 19;
+        } else if (parameter instanceof NumberParameter) {
+            baseH = 26;
+        } else if (parameter instanceof ModeParameter mp) {
+            int chipRows = countChipRows(mp.getModes(), w);
+            baseH = 14 + chipRows * (CHIP_H + CHIP_GAP_Y) + 3;
         } else if (parameter instanceof MultiSelectParameter msp) {
-            extraH = 18 * msp.getOptions().size();
+            int chipRows = countChipRows(msp.getOptions(), w);
+            baseH = 14 + chipRows * (CHIP_H + CHIP_GAP_Y) + 3;
+        } else if (parameter instanceof ColorParameter) {
+            baseH = 20;
+            extraH = INLINE_COLOR_H;
         }
-        int totalH = baseH + (int) (extraH * dropdownAnimProgress);
-        return (int) (totalH * expandAnimProgress);
+        float easedDropdown = AnimationUtility.Easing.CUBIC_OUT.apply(dropdownAnimProgress);
+        float easedExpand = AnimationUtility.Easing.CUBIC_OUT.apply(expandAnimProgress);
+        int totalH = baseH + Math.round(extraH * easedDropdown);
+        return Math.round(totalH * easedExpand);
+    }
+
+    private static int chipWidth(String label) {
+        String text = ravex.utility.misc.LanguageUtility.paramName(label);
+        int textW = Math.round(FontRenderUtility.getStringWidth(text) * CHIP_SCALE);
+        return Math.max(16, textW + 8);
+    }
+
+    private static int countChipRows(java.util.List<String> items, int width) {
+        if (items == null || items.isEmpty()) return 1;
+        int maxW = Math.max(24, width - 12);
+        int curX = 0;
+        int rows = 1;
+        for (String item : items) {
+            int cw = Math.min(maxW, chipWidth(item));
+            if (curX > 0 && curX + cw > maxW) {
+                rows++;
+                curX = cw + CHIP_GAP_X;
+            } else {
+                curX += cw + CHIP_GAP_X;
+            }
+        }
+        return rows;
+    }
+
+    private static java.util.List<int[]> layoutChips(java.util.List<String> items, int x, int startY, int width) {
+        java.util.List<int[]> rects = new java.util.ArrayList<>(items.size());
+        int startX = x + 6;
+        int maxRight = x + width - 6;
+        int maxW = Math.max(24, maxRight - startX);
+        int cx = startX;
+        int cy = startY;
+        for (String item : items) {
+            int cw = Math.min(maxW, chipWidth(item));
+            if (cx > startX && cx + cw > maxRight) {
+                cx = startX;
+                cy += CHIP_H + CHIP_GAP_Y;
+            }
+            rects.add(new int[]{cx, cy, cw, CHIP_H});
+            cx += cw + CHIP_GAP_X;
+        }
+        return rects;
+    }
+
+    private void syncInlineHsb(ColorParameter cp) {
+        int argb = cp.getStoredValue();
+        if (argb != lastSyncedColor && !draggingSv && !draggingHue && !draggingAlpha) {
+            float[] hsb = java.awt.Color.RGBtoHSB((argb >> 16) & 0xFF, (argb >> 8) & 0xFF, argb & 0xFF, null);
+            inlineHue = hsb[0];
+            inlineSat = hsb[1];
+            inlineVal = hsb[2];
+            int a = (argb >>> 24) & 0xFF;
+            inlineAlpha = (a == 0 ? 255 : a) / 255f;
+            lastSyncedColor = argb;
+        }
+    }
+
+    private void applyInlineHsb(ColorParameter cp) {
+        if (cp.isThemeSync()) cp.setThemeSync(false);
+        if (cp.isRainbow()) cp.setRainbow(false);
+        int rgb = java.awt.Color.HSBtoRGB(inlineHue, inlineSat, inlineVal) & 0x00FFFFFF;
+        int alpha = Math.max(0, Math.min(255, Math.round(inlineAlpha * 255f))) << 24;
+        int newArgb = alpha | rgb;
+        lastSyncedColor = newArgb;
+        cp.setValue(newArgb);
+    }
+
+    private float nextChipDt() {
+        long now = System.nanoTime();
+        float dt = lastChipAnimNanos == 0L ? (1f / 60f) : Math.min(0.05f, (now - lastChipAnimNanos) / 1_000_000_000f);
+        lastChipAnimNanos = now;
+        return dt;
+    }
+
+    private static void drawSelectedChipHighlight(GuiGraphics graphics, int x, int y, int w, int h, int activeColor, float alpha) {
+        if (alpha <= 0.01f || w <= 2 || h <= 2) return;
+        int baseCol = ColorUtility.setAlpha(activeColor, 255);
+        ravex.utility.render.KawaseBlur.drawRoundedSolid(graphics, x, y, w, h, 3,
+            ColorUtility.withAlpha(baseCol, Math.round(220 * alpha)));
+    }
+
+    private static int guiOutlineColor(float alphaMul) {
+        var cg = ModuleManager.get(ravex.modules.client.ClickGui.class);
+        if (cg == null || !cg.outlines) return 0;
+        int col = cg.outlineColor;
+        int a = Math.round(((col >>> 24) & 0xFF) * alphaMul);
+        return a <= 1 ? 0 : ColorUtility.withAlpha(col, a);
+    }
+
+    private static void drawSmoothCheck(GuiGraphics graphics, int cbX, int cbY, int cbSize, float progress, float rowAlpha) {
+        if (progress <= 0.08f || rowAlpha <= 0.02f) return;
+        float eased = AnimationUtility.Easing.CUBIC_OUT.apply(progress);
+        float scale = 0.55f + 0.45f * eased;
+        int ckCol = ColorUtility.withAlpha(0xFFFFFFFF, Math.round(255 * eased * rowAlpha));
+        float iconSize = Math.max(6f, cbSize - 2.5f) * scale;
+        float cx = cbX + cbSize * 0.5f;
+        float cy = cbY + cbSize * 0.5f;
+        Render2DUtility.drawPixelPerfectCheckmark(graphics, cx, cy, iconSize, ckCol);
     }
 
     private static int drawNameFit(GuiGraphics graphics, String name, int x, int y, int maxW, int color) {
@@ -174,6 +315,7 @@ public class ParameterElement {
 
     public void render(GuiGraphics graphics, int x, int y, int width, int height, int mouseX, int mouseY) {
         updateAnimations();
+        if (width > 20) lastWidth = width;
         if (height <= 0) return;
         lastRowX = x;
         lastRowY = y;
@@ -188,167 +330,181 @@ public class ParameterElement {
             Render2DUtility.pushScissor(graphics, x, y, width, height);
         }
 
+        // Smooth dependent-setting reveal/hide slide & fade transition
+        float revealEase = AnimationUtility.Easing.CUBIC_OUT.apply(expandAnimProgress);
+        boolean revealSlide = revealEase < 0.996f;
+        if (revealSlide) {
+            float slideX = (1f - revealEase) * -10f;
+            float slideY = (1f - revealEase) * -3f;
+            graphics.pose().pushMatrix();
+            graphics.pose().translate(slideX, slideY);
+        }
+
         int activeColor = ColorUtility.getActiveColor();
-        boolean hovered = mouseX >= x && mouseX <= x + width && mouseY >= y && mouseY <= y + height;
-
-        int bg = hovered ? 0x11000000 : 0x08000000;
-        graphics.fill(x, y, x + width, y + height, bg);
-
-        boolean switchless = ModuleManager.get(ravex.modules.client.ClickGui.class).switchless;
+        boolean hovered = revealEase > 0.6f && mouseX >= x && mouseX <= x + width && mouseY >= y && mouseY <= y + height;
+        if (hovered) {
+            String paramDesc = ravex.utility.misc.LanguageUtility.getParamDescription(moduleName, parameter.getName());
+            if (paramDesc != null) ClickGUI.hoveredDescription = paramDesc;
+        }
 
         if (parameter instanceof GroupParameter gp) {
-            // only Animations puts a switch on group headers
+            // Subtle top divider for group sections
+            graphics.fill(x + 6, y + 1, x + width - 6, y + 2, ColorUtility.withAlpha(0xFFFFFF, Math.round(20 * revealEase)));
             boolean groupSwitch = "Animations".equals(moduleName);
-            int baseCol = ColorUtility.interpolate(0xFF808090, 0xFFE0E0F0, toggleAnimProgress);
-            int textCol = hovered ? 0xFFFFFFFF : baseCol;
-            drawNameFit(graphics, gp.getName(), x + 8, y + 7, width - 16 - (groupSwitch ? 30 : 22), textCol);
+            int baseCol = ColorUtility.interpolate(0xFF9EA6BE, 0xFFF2F5FF, toggleAnimProgress);
+            int textCol = ColorUtility.applyAlpha(hovered ? 0xFFFFFFFF : baseCol, revealEase);
+            drawNameFit(graphics, gp.getName(), x + 6, y + 6, width - 12 - (groupSwitch ? 26 : 18), textCol);
 
             if (groupSwitch) {
-                int swW = 22;
-                int swH = 11;
-                int swX = x + width - swW - 8 - 14;
-                int swY = y + (height - swH) / 2;
-                int trackColor = ColorUtility.interpolate(0xFF2A2A3A, activeColor, toggleAnimProgress);
-                graphics.pose().pushMatrix();
-                graphics.pose().translate((float) swX, (float) swY);
-                Render2DUtility.drawRound(graphics, 0, 0, swW, swH, swH / 2, trackColor);
-                graphics.pose().popMatrix();
-
-                float knobSize = 9f;
-                float knobRange = swW - knobSize - 2;
-                float knobDrawX = swX + 1f + toggleAnimProgress * knobRange;
-                float knobDrawY = swY + 1f;
-
-                Identifier knobTex = Render2DUtility.getSmoothCircle();
-                graphics.pose().pushMatrix();
-                graphics.pose().translate(knobDrawX, knobDrawY);
-                graphics.blit(RenderPipelines.GUI_TEXTURED, knobTex, 0, 0, 0f, 0f, (int) knobSize, (int) knobSize, (int) knobSize, (int) knobSize, 0xFFFFFFFF);
-                graphics.pose().popMatrix();
+                int cbSize = 10;
+                int cbX = x + width - 6 - 12 - cbSize;
+                int cbY = y + (height - cbSize) / 2;
+                int cbFill = ColorUtility.applyAlpha(ColorUtility.interpolate(0x18FFFFFF, ColorUtility.setAlpha(activeColor, 235), toggleAnimProgress), revealEase);
+                ravex.utility.render.KawaseBlur.drawRoundedSolid(graphics, cbX, cbY, cbSize, cbSize, 3, cbFill);
+                int gOut = guiOutlineColor(revealEase);
+                if (gOut != 0) {
+                    int gBorder = ColorUtility.interpolate(gOut, ColorUtility.applyAlpha(ColorUtility.setAlpha(activeColor, 255), revealEase), toggleAnimProgress);
+                    ravex.utility.render.KawaseBlur.drawRoundedOutline(graphics, cbX, cbY, cbSize, cbSize, 3, 0.9f, gBorder);
+                }
+                drawSmoothCheck(graphics, cbX, cbY, cbSize, toggleAnimProgress, revealEase);
             }
 
             float chevCx = x + width - 10f;
             float chevCy = y + height / 2f;
             float angle = gp.getChevronAngle();
-            int chevCol = hovered ? ColorUtility.interpolate(0xFFA0A0B0, activeColor, toggleAnimProgress)
-                                  : ColorUtility.interpolate(0xFF707080, activeColor, toggleAnimProgress);
-
-            Render2DUtility.drawChevron(graphics, chevCx, chevCy, 11f, angle, chevCol);
+            int chevCol = ColorUtility.applyAlpha(hovered ? 0xFFFFFFFF : ColorUtility.interpolate(0xFF7B829B, activeColor, toggleAnimProgress), revealEase);
+            Render2DUtility.drawChevron(graphics, chevCx, chevCy, 10f, angle, chevCol);
 
         } else if (parameter instanceof BooleanParameter bp) {
-            if (switchless) {
-                if (toggleAnimProgress > 0.01f) {
-                    int glowAlpha = (int) (toggleAnimProgress * 0x18);
-                    graphics.fill(x, y, x + width, y + height, ColorUtility.withAlpha(activeColor, glowAlpha));
-                }
-                int baseCol = ColorUtility.interpolate(0xFFA0A0B0, activeColor, toggleAnimProgress);
-                int textCol = hovered ? ColorUtility.interpolate(0xFFD0D0E0, 0xFFFFFFFF, toggleAnimProgress) : baseCol;
-                drawNameFit(graphics, bp.getName(), x + 8, y + 7, width - 16, textCol);
-            } else {
-                int textCol = ColorUtility.interpolate(0xFF9090A0, 0xFFD0D0E0, toggleAnimProgress);
-                drawNameFit(graphics, bp.getName(), x + 8, y + 7, width - 16 - 22 - 8, textCol);
+            int textCol = ColorUtility.interpolate(0xFFB8C0D6, 0xFFF2F5FF, toggleAnimProgress);
+            if (hovered) textCol = 0xFFFFFFFF;
+            drawNameFit(graphics, bp.getName(), x + 6, y + 5, width - 26, ColorUtility.applyAlpha(textCol, revealEase));
 
-                int swW = 22;
-                int swH = 11;
-                int swX = x + width - swW - 8;
-                int swY = y + (height - swH) / 2;
-
-                int trackColor = ColorUtility.interpolate(0xFF2A2A3A, activeColor, toggleAnimProgress);
-                graphics.pose().pushMatrix();
-                graphics.pose().translate((float) swX, (float) swY);
-                Render2DUtility.drawRound(graphics, 0, 0, swW, swH, swH / 2, trackColor);
-                graphics.pose().popMatrix();
-
-                float knobSize = 9f;
-                float knobRange = swW - knobSize - 2;
-                float knobDrawX = swX + 1f + toggleAnimProgress * knobRange;
-                float knobDrawY = swY + 1f;
-
-                Identifier knobTex = Render2DUtility.getSmoothCircle();
-                graphics.pose().pushMatrix();
-                graphics.pose().translate(knobDrawX, knobDrawY);
-                graphics.blit(RenderPipelines.GUI_TEXTURED, knobTex, 0, 0, 0f, 0f, (int) knobSize, (int) knobSize, (int) knobSize, (int) knobSize, 0xFFFFFFFF);
-                graphics.pose().popMatrix();
+            int cbSize = 11;
+            int cbX = x + width - cbSize - 6;
+            int cbY = y + (height - cbSize) / 2;
+            int cbFill = ColorUtility.applyAlpha(ColorUtility.interpolate(0x16FFFFFF, ColorUtility.setAlpha(activeColor, 235), toggleAnimProgress), revealEase);
+            ravex.utility.render.KawaseBlur.drawRoundedSolid(graphics, cbX, cbY, cbSize, cbSize, 3, cbFill);
+            int baseOut = guiOutlineColor(revealEase);
+            if (baseOut != 0) {
+                int cbBorder = ColorUtility.interpolate(baseOut, ColorUtility.applyAlpha(ColorUtility.setAlpha(activeColor, 255), revealEase), toggleAnimProgress);
+                ravex.utility.render.KawaseBlur.drawRoundedOutline(graphics, cbX, cbY, cbSize, cbSize, 3, 0.9f, cbBorder);
             }
+            drawSmoothCheck(graphics, cbX, cbY, cbSize, toggleAnimProgress, revealEase);
 
         } else if (parameter instanceof ModeParameter mp) {
-            boolean expanded = dropdownAnimProgress > 0.5f;
-            int nameMax = expanded ? width - 16 : width - 16 - 44;
-            int nameW = drawNameFit(graphics, mp.getName(), x + 8, y + 7, nameMax, 0xFFC0C0D0);
+            float dt = nextChipDt();
+            drawNameFit(graphics, mp.getName(), x + 6, y + 3, width - 12, ColorUtility.applyAlpha(0xFFE2E6F4, revealEase));
+            var modes = mp.getModes();
+            var rects = layoutChips(modes, x, y + 14, width);
+            FontRenderUtility.FontType ft = FontRenderUtility.getCurrentFontType();
 
-            if (dropdownAnimProgress > 0.01f) {
-                int modeY = y + 22;
-                for (String m : mp.getModes()) {
-                    boolean isCurrent = m.equals(mp.getValue());
-                    boolean mHovered = mouseX >= x && mouseX <= x + width && mouseY >= modeY && mouseY <= modeY + 18;
-
-                    int mBg = mHovered ? 0x18FFFFFF : 0;
-                    if (mBg != 0) {
-                        graphics.fill(x + 2, modeY, x + width - 2, modeY + 18, mBg);
-                    }
-                    if (isCurrent) {
-                        graphics.fill(x + 2, modeY, x + 4, modeY + 18, activeColor);
-                    }
-
-                    int mCol = isCurrent ? activeColor : 0xFF808090;
-                    if (mHovered) {
-                        mCol = 0xFFFFFFFF;
-                        String modeDesc = ravex.utility.misc.LanguageUtility.getModeDescription(mp.getName(), m);
-                        if (modeDesc != null) {
-                            ClickGUI.hoveredDescription = modeDesc;
-                        }
-                    }
-
-                    drawNameFit(graphics, m, x + 14, modeY + 5, width - 14 - 8, mCol);
-                    modeY += 18;
+            // Draw subtle recessed pills behind all unselected mode options first
+            for (int i = 0; i < modes.size(); i++) {
+                int[] rc = rects.get(i);
+                boolean isCurrent = modes.get(i).equals(mp.getValue());
+                boolean mHov = revealEase > 0.6f && mouseX >= rc[0] && mouseX <= rc[0] + rc[2] && mouseY >= rc[1] && mouseY <= rc[1] + rc[3];
+                if (!isCurrent) {
+                    ravex.utility.render.KawaseBlur.drawRoundedSolid(graphics, rc[0], rc[1], rc[2], rc[3], 3,
+                        ColorUtility.withAlpha(0xFFFFFF, Math.round((mHov ? 32 : 14) * revealEase)));
                 }
-            } else {
-                String modeVal = mp.getValue();
-                boolean mHovered = mouseX >= x && mouseX <= x + width && mouseY >= y && mouseY <= y + 22;
-                if (mHovered) {
-                    String modeDesc = ravex.utility.misc.LanguageUtility.getModeDescription(mp.getName(), modeVal);
-                    if (modeDesc != null) {
-                        ClickGUI.hoveredDescription = modeDesc;
-                    }
-                }
+            }
 
-                int ltW = FontRenderUtility.getStringWidth("<");
-                int gtW = FontRenderUtility.getStringWidth(">");
-                int minValX = x + 8 + nameW + 6 + ltW + 3;
-                int valRight = x + width - 8 - gtW - 2;
-                int mw = FontRenderUtility.getStringWidth(modeVal);
-                int valX = x + width - mw - 8;
-                if (valX < minValX) {
-                    valX = drawValueFit(graphics, modeVal, valRight, y + 7, minValX, activeColor);
+            int selIdx = Math.max(0, modes.indexOf(mp.getValue()));
+            if (selIdx < rects.size()) {
+                int[] targetRc = rects.get(selIdx);
+                float relX = targetRc[0] - x;
+                float relY = targetRc[1] - y;
+                float relW = targetRc[2];
+                if (modePillW < 0f) {
+                    modePillX = relX;
+                    modePillY = relY;
+                    modePillW = relW;
                 } else {
-                    FontRenderUtility.drawString(graphics, modeVal, valX, y + 7, activeColor, true);
+                    float step = 1f - (float) Math.exp(-dt * 18f);
+                    modePillX += (relX - modePillX) * step;
+                    modePillY += (relY - modePillY) * step;
+                    modePillW += (relW - modePillW) * step;
+                    if (Math.abs(relX - modePillX) < 0.2f) modePillX = relX;
+                    if (Math.abs(relY - modePillY) < 0.2f) modePillY = relY;
+                    if (Math.abs(relW - modePillW) < 0.2f) modePillW = relW;
                 }
+                int px = x + Math.round(modePillX);
+                int py = y + Math.round(modePillY);
+                int pw = Math.max(8, Math.round(modePillW));
+                drawSelectedChipHighlight(graphics, px, py, pw, CHIP_H, activeColor, revealEase);
+            }
 
-                FontRenderUtility.drawString(graphics, "<", valX - ltW - 3, y + 7, ColorUtility.withAlpha(activeColor, 100), true);
-                FontRenderUtility.drawString(graphics, ">", x + width - 8, y + 7, ColorUtility.withAlpha(activeColor, 100), true);
+            for (int i = 0; i < modes.size(); i++) {
+                String m = modes.get(i);
+                int[] rc = rects.get(i);
+                boolean isCurrent = m.equals(mp.getValue());
+                boolean mHov = revealEase > 0.6f && mouseX >= rc[0] && mouseX <= rc[0] + rc[2] && mouseY >= rc[1] && mouseY <= rc[1] + rc[3];
+                float cur = chipAnim.getOrDefault(m, isCurrent ? 1f : 0f);
+                float tgt = isCurrent ? 1f : 0f;
+                cur += (tgt - cur) * (1f - (float) Math.exp(-dt * 16f));
+                if (Math.abs(tgt - cur) < 0.005f) cur = tgt;
+                chipAnim.put(m, cur);
+
+                if (mHov) {
+                    String modeDesc = ravex.utility.misc.LanguageUtility.getModeDescription(mp.getName(), m);
+                    if (modeDesc != null) ClickGUI.hoveredDescription = modeDesc;
+                }
+                int baseCol = ColorUtility.interpolate(mHov ? 0xFFE6ECFA : 0xFF96A0BA, 0xFFFFFFFF, cur);
+                int mCol = ColorUtility.applyAlpha(baseCol, revealEase);
+                String lbl = ravex.utility.misc.LanguageUtility.paramName(m);
+                int maxTw = rc[2] - 4;
+                int rawW = Math.round(FontRenderUtility.getStringWidth(lbl) * CHIP_SCALE);
+                int textY = rc[1] + Math.max(1, (rc[3] - Math.round(FontRenderUtility.getFontHeight() * CHIP_SCALE)) / 2);
+                if (rawW > maxTw) {
+                    FontRenderUtility.FitText fit = FontRenderUtility.fitText(ft, lbl, maxTw);
+                    FontRenderUtility.drawScaled(graphics, ft, fit.text, rc[0] + (rc[2] - fit.width) / 2, textY, fit.scale, mCol, false);
+                } else {
+                    FontRenderUtility.drawScaled(graphics, ft, lbl, rc[0] + (rc[2] - rawW) / 2, textY, CHIP_SCALE, mCol, false);
+                }
             }
 
         } else if (parameter instanceof MultiSelectParameter msp) {
-            drawNameFit(graphics, msp.getName(), x + 8, y + 7, width - 16, 0xFFC0C0D0);
+            float dt = nextChipDt();
+            var opts = msp.getOptions();
+            int selCount = 0;
+            for (String o : opts) if (msp.isSelected(o)) selCount++;
+            String countStr = selCount + " / " + opts.size();
+            int countW = FontRenderUtility.getStringWidth(countStr);
+            drawNameFit(graphics, msp.getName(), x + 6, y + 3, width - 16 - countW, ColorUtility.applyAlpha(0xFFE2E6F4, revealEase));
+            FontRenderUtility.drawString(graphics, countStr, x + width - 6 - countW, y + 3, ColorUtility.applyAlpha(0xFF7D859F, revealEase), false);
 
-            if (dropdownAnimProgress > 0.01f) {
-                int modeY = y + 22;
-                for (String opt : msp.getOptions()) {
-                    boolean isSel = msp.isSelected(opt);
-                    boolean mHovered = mouseX >= x && mouseX <= x + width && mouseY >= modeY && mouseY <= modeY + 18;
+            var rects = layoutChips(opts, x, y + 14, width);
+            FontRenderUtility.FontType ft = FontRenderUtility.getCurrentFontType();
+            for (int i = 0; i < opts.size(); i++) {
+                String opt = opts.get(i);
+                int[] rc = rects.get(i);
+                boolean isSel = msp.isSelected(opt);
+                boolean mHov = revealEase > 0.6f && mouseX >= rc[0] && mouseX <= rc[0] + rc[2] && mouseY >= rc[1] && mouseY <= rc[1] + rc[3];
+                float cur = chipAnim.getOrDefault(opt, isSel ? 1f : 0f);
+                float tgt = isSel ? 1f : 0f;
+                cur += (tgt - cur) * (1f - (float) Math.exp(-dt * 16f));
+                if (Math.abs(tgt - cur) < 0.005f) cur = tgt;
+                chipAnim.put(opt, cur);
 
-                    int mBg = mHovered ? 0x18FFFFFF : 0;
-                    if (mBg != 0) {
-                        graphics.fill(x + 2, modeY, x + width - 2, modeY + 18, mBg);
-                    }
-                    if (isSel) {
-                        graphics.fill(x + 2, modeY, x + 4, modeY + 18, activeColor);
-                    }
-
-                    int mCol = isSel ? activeColor : 0xFF808090;
-                    if (mHovered) mCol = 0xFFFFFFFF;
-
-                    drawNameFit(graphics, opt, x + 14, modeY + 5, width - 14 - 8, mCol);
-                    modeY += 18;
+                if (cur < 0.98f) {
+                    ravex.utility.render.KawaseBlur.drawRoundedSolid(graphics, rc[0], rc[1], rc[2], rc[3], 3,
+                        ColorUtility.withAlpha(0xFFFFFF, Math.round((mHov ? 32 : 14) * (1f - cur) * revealEase)));
+                }
+                if (cur > 0.01f) {
+                    drawSelectedChipHighlight(graphics, rc[0], rc[1], rc[2], rc[3], activeColor, cur * revealEase);
+                }
+                int baseCol = ColorUtility.interpolate(mHov ? 0xFFE6ECFA : 0xFF96A0BA, 0xFFFFFFFF, cur);
+                int mCol = ColorUtility.applyAlpha(baseCol, revealEase);
+                String lbl = ravex.utility.misc.LanguageUtility.paramName(opt);
+                int maxTw = rc[2] - 4;
+                int rawW = Math.round(FontRenderUtility.getStringWidth(lbl) * CHIP_SCALE);
+                int textY = rc[1] + Math.max(1, (rc[3] - Math.round(FontRenderUtility.getFontHeight() * CHIP_SCALE)) / 2);
+                if (rawW > maxTw) {
+                    FontRenderUtility.FitText fit = FontRenderUtility.fitText(ft, lbl, maxTw);
+                    FontRenderUtility.drawScaled(graphics, ft, fit.text, rc[0] + (rc[2] - fit.width) / 2, textY, fit.scale, mCol, false);
+                } else {
+                    FontRenderUtility.drawScaled(graphics, ft, lbl, rc[0] + (rc[2] - rawW) / 2, textY, CHIP_SCALE, mCol, false);
                 }
             }
 
@@ -356,30 +512,30 @@ public class ParameterElement {
             double min = np.getMin();
             double max = np.getMax();
             double val = np.getValue();
-            double progress = (val - min) / (max - min);
+            double progress = max > min ? (val - min) / (max - min) : 0.0;
 
-            int npNameW = drawNameFit(graphics, np.getName(), x + 8, y + 5, width - 16 - 44, 0xFFC0C0D0);
+            int npNameW = drawNameFit(graphics, np.getName(), x + 6, y + 4, width - 14 - 40, ColorUtility.applyAlpha(0xFFC8CFE2, revealEase));
             int valFontH = FontRenderUtility.getFontHeight();
 
             if (isEditingNumber) {
-                numberInput.renderRightAligned(graphics, x + width - 8, x + 8 + npNameW + 6, y + 5, 0xFFF4F7FF, activeColor, true);
-                lastValX = x + 8 + npNameW + 4;
-                lastValY = y + 2;
+                numberInput.renderRightAligned(graphics, x + width - 6, x + 6 + npNameW + 4, y + 4, 0xFFF4F7FF, activeColor, true);
+                lastValX = x + 6 + npNameW + 2;
+                lastValY = y + 1;
                 lastValW = Math.max(24, (x + width - 4) - lastValX);
                 lastValH = valFontH + 5;
             } else {
-                String valStr = String.format("%.1f", val);
-                int vx = drawValueFit(graphics, valStr, x + width - 8, y + 5, x + 8 + npNameW + 6, activeColor);
+                String valStr = formatNumberForEdit(np);
+                int vx = drawValueFit(graphics, valStr, x + width - 6, y + 4, x + 6 + npNameW + 4, ColorUtility.applyAlpha(0xFFE8ECF8, revealEase));
                 lastValX = vx - 3;
-                lastValY = y + 2;
-                lastValW = Math.max(18, (x + width - 5) - lastValX);
+                lastValY = y + 1;
+                lastValW = Math.max(18, (x + width - 4) - lastValX);
                 lastValH = valFontH + 5;
             }
 
-            int slX = x + 8;
-            int slY = y + 16;
-            int slW = width - 16;
-            int slH = 4;
+            int slX = x + 6;
+            int slY = y + 17;
+            int slW = width - 12;
+            int slH = 3;
 
             if (isDragging) {
                 if (org.lwjgl.glfw.GLFW.glfwGetMouseButton(MinecraftWrapper.getWrapper().getWindow().handle(), org.lwjgl.glfw.GLFW.GLFW_MOUSE_BUTTON_LEFT) == org.lwjgl.glfw.GLFW.GLFW_RELEASE) {
@@ -409,47 +565,167 @@ public class ParameterElement {
             if (sliderKnobAnim < slX - 1 || sliderKnobAnim > slX + slW + 1) {
                 sliderKnobAnim = targetKnobX;
             }
-            sliderKnobAnim += (targetKnobX - sliderKnobAnim) * Math.min(1, 0.2f);
-            float animKnobX = sliderKnobAnim;
-            if (animKnobX < slX) animKnobX = slX;
-            if (animKnobX > slX + slW) animKnobX = slX + slW;
+            sliderKnobAnim += (targetKnobX - sliderKnobAnim) * Math.min(1, 0.24f);
+            float animKnobX = Math.max(slX, Math.min(slX + slW, sliderKnobAnim));
 
-            graphics.pose().pushMatrix();
-            graphics.pose().translate((float) slX, (float) slY);
-            Render2DUtility.drawRound(graphics, 0, 0, slW, slH, slH / 2, 0xFF1A1A2A);
-            float fillW = animKnobX - slX;
+            ravex.utility.render.KawaseBlur.drawRoundedSolid(graphics, slX, slY, slW, slH, 1, ColorUtility.withAlpha(0xFFFFFF, Math.round(36 * revealEase)));
+            int fillW = (int) Math.ceil(animKnobX - slX);
             if (fillW > 0) {
-                Render2DUtility.drawRound(graphics, 0, 0, (int) Math.ceil(fillW), slH, slH / 2, activeColor);
+                ravex.utility.render.KawaseBlur.drawRoundedSolid(graphics, slX, slY, Math.min(slW, fillW), slH, 1,
+                    ColorUtility.withAlpha(activeColor, Math.round(235 * revealEase)));
             }
-            graphics.pose().popMatrix();
 
-            float knobSize = 8f;
-            float knobDrawX = animKnobX - knobSize / 2f;
-            float knobDrawY = slY + (slH - knobSize) / 2f;
-
-            Identifier sliderTex = Render2DUtility.getSmoothCircle();
-            graphics.pose().pushMatrix();
-            graphics.pose().translate(knobDrawX, knobDrawY);
-            graphics.blit(RenderPipelines.GUI_TEXTURED, sliderTex, 0, 0, 0f, 0f, (int) knobSize, (int) knobSize, (int) knobSize, (int) knobSize, 0xFFFFFFFF);
-            graphics.pose().popMatrix();
+            float knobCx = animKnobX;
+            float knobCy = slY + slH * 0.5f;
+            float knobRadius = isDragging ? 4.0f : 3.5f;
+            Render2DUtility.drawPixelPerfectSliderKnob(graphics, knobCx, knobCy, knobRadius, activeColor, revealEase);
 
         } else if (parameter instanceof ColorParameter cp) {
-            drawNameFit(graphics, cp.getName(), x + 8, y + 7, width - 16 - 10 - 8, 0xFFC0C0D0);
+            syncInlineHsb(cp);
+            drawNameFit(graphics, cp.getName(), x + 6, y + 6, width - 34, ColorUtility.applyAlpha(hovered ? 0xFFFFFFFF : 0xFFC8CFE2, revealEase));
 
-            int chipX = x + width - 24;
-            int chipY = y + 6;
-            int chipSize = 10;
+            int chipW = 16;
+            int chipH = 9;
+            int chipX = x + width - chipW - 6;
+            int chipY = y + 5;
             int argb = cp.getValue();
-            float alpha01 = ((argb >>> 24) & 0xFF) / 255f;
+            int chipColor = ColorUtility.withAlpha(argb, Math.round(255 * revealEase));
+            ravex.utility.render.KawaseBlur.drawRoundedSolid(graphics, chipX, chipY, chipW, chipH, 3, chipColor);
+            int chipOut = guiOutlineColor(revealEase);
+            if (chipOut != 0) {
+                ravex.utility.render.KawaseBlur.drawRoundedOutline(graphics, chipX, chipY, chipW, chipH, 3, 0.85f, chipOut);
+            }
 
-            int glowColor = ColorUtility.withAlpha(argb, (int) (40 + 120 * alpha01));
-            Render2DUtility.drawGaussianShadow(graphics, chipX - 2, chipY - 2, chipSize + 4, chipSize + 4, 8, glowColor);
+            float dropEase = AnimationUtility.Easing.CUBIC_OUT.apply(dropdownAnimProgress);
+            if (dropEase > 0.02f) {
+                int boxX = x + 6;
+                int boxY = y + 20;
+                int hueW = 9;
+                int gap = 4;
+                int svW = Math.max(24, width - 12 - hueW - gap);
+                int svH = 52;
+                int hueX = boxX + svW + gap;
+                int alphaY = boxY + svH + 5;
+                int alphaH = 6;
+                int alphaW = width - 12;
+                int pillsY = alphaY + alphaH + 5;
+                int copyY = pillsY + 15;
 
-            // hue preview must be opaque, a translucent fill looks black
-            int chipColor = 0xFF000000 | (argb & 0x00FFFFFF);
-            graphics.fill(chipX, chipY, chipX + chipSize, chipY + chipSize, chipColor);
-            int borderCol = hovered ? ColorUtility.withAlpha(activeColor, 160) : ColorUtility.withAlpha(activeColor, 45);
-            Render2DUtility.drawBorder(graphics, chipX - 1, chipY - 1, chipSize + 2, chipSize + 2, 1, borderCol);
+                boolean lmbHeld = org.lwjgl.glfw.GLFW.glfwGetMouseButton(
+                    MinecraftWrapper.getWrapper().getWindow().handle(),
+                    org.lwjgl.glfw.GLFW.GLFW_MOUSE_BUTTON_LEFT) == org.lwjgl.glfw.GLFW.GLFW_PRESS;
+                if (!lmbHeld) {
+                    draggingSv = false;
+                    draggingHue = false;
+                    draggingAlpha = false;
+                } else if (draggingSv) {
+                    inlineSat = Math.max(0f, Math.min(1f, (mouseX - boxX) / (float) svW));
+                    inlineVal = 1f - Math.max(0f, Math.min(1f, (mouseY - boxY) / (float) svH));
+                    applyInlineHsb(cp);
+                } else if (draggingHue) {
+                    inlineHue = Math.max(0f, Math.min(0.999f, (mouseY - boxY) / (float) svH));
+                    applyInlineHsb(cp);
+                } else if (draggingAlpha) {
+                    inlineAlpha = Math.max(0f, Math.min(1f, (mouseX - boxX) / (float) alphaW));
+                    applyInlineHsb(cp);
+                }
+
+                int palOut = guiOutlineColor(revealEase);
+
+                // SV Gradient square
+                Identifier svTex = ravex.utility.render.PaletteTextureUtility.getSvGradient(inlineHue);
+                graphics.blit(RenderPipelines.GUI_TEXTURED, svTex, boxX, boxY, 0f, 0f, svW, svH, svW, svH, 0xFFFFFFFF);
+                if (palOut != 0) {
+                    ravex.utility.render.KawaseBlur.drawRoundedOutline(graphics, boxX, boxY, svW, svH, 2, 0.8f, palOut);
+                }
+
+                // Vertical Rainbow Hue bar
+                Identifier vHueTex = ravex.utility.render.PaletteTextureUtility.getVerticalHueGradient();
+                graphics.blit(RenderPipelines.GUI_TEXTURED, vHueTex, hueX, boxY, 0f, 0f, hueW, svH, hueW, svH, 0xFFFFFFFF);
+                if (palOut != 0) {
+                    ravex.utility.render.KawaseBlur.drawRoundedOutline(graphics, hueX, boxY, hueW, svH, 2, 0.8f, palOut);
+                }
+
+                // Horizontal Alpha gradient bar
+                int currentRgb = java.awt.Color.HSBtoRGB(inlineHue, inlineSat, inlineVal) & 0x00FFFFFF;
+                ravex.utility.render.KawaseBlur.drawRoundedSolid(graphics, boxX, alphaY, alphaW, alphaH, 2, 0xFF232736);
+                Identifier aTex = ravex.utility.render.PaletteTextureUtility.getAlphaGradient(currentRgb);
+                graphics.blit(RenderPipelines.GUI_TEXTURED, aTex, boxX, alphaY, 0f, 0f, alphaW, alphaH, alphaW, alphaH, 0xFFFFFFFF);
+                if (palOut != 0) {
+                    ravex.utility.render.KawaseBlur.drawRoundedOutline(graphics, boxX, alphaY, alphaW, alphaH, 2, 0.75f, palOut);
+                }
+
+                if (dropEase > 0.45f) {
+                    int dotX = boxX + Math.round(inlineSat * (svW - 1)) - 2;
+                    int dotY = boxY + Math.round((1f - inlineVal) * (svH - 1)) - 2;
+                    ravex.utility.render.KawaseBlur.drawRoundedOutline(graphics, dotX, dotY, 5, 5, 2, 1.1f, 0xFFFFFFFF);
+
+                    int barY = boxY + Math.round(inlineHue * (svH - 3));
+                    ravex.utility.render.KawaseBlur.drawRoundedSolid(graphics, hueX - 1, barY, hueW + 2, 3, 1, 0xFFFFFFFF);
+
+                    int aThumbX = boxX + Math.round(inlineAlpha * (alphaW - 3));
+                    ravex.utility.render.KawaseBlur.drawRoundedSolid(graphics, aThumbX, alphaY - 1, 3, alphaH + 2, 1, 0xFFFFFFFF);
+
+                    // Compact Theme & Rainbow toggle chips inside the inline palette
+                    int halfW = (alphaW - 4) / 2;
+                    FontRenderUtility.FontType ft = FontRenderUtility.getCurrentFontType();
+                    boolean themeOn = cp.isThemeSync();
+                    boolean rainbowOn = cp.isRainbow();
+                    int ty = pillsY + Math.max(1, (12 - Math.round(FontRenderUtility.getFontHeight() * CHIP_SCALE)) / 2);
+
+                    if (themeOn) {
+                        drawSelectedChipHighlight(graphics, boxX, pillsY, halfW, 12, activeColor, revealEase);
+                    } else {
+                        ravex.utility.render.KawaseBlur.drawRoundedSolid(graphics, boxX, pillsY, halfW, 12, 3, 0x16FFFFFF);
+                    }
+                    String themeLbl = "Theme";
+                    int tw1 = Math.round(FontRenderUtility.getStringWidth(themeLbl) * CHIP_SCALE);
+                    FontRenderUtility.drawScaled(graphics, ft, themeLbl, boxX + (halfW - tw1) / 2, ty, CHIP_SCALE,
+                        themeOn ? 0xFFFFFFFF : 0xFF96A0BA, false);
+
+                    int rbX = boxX + halfW + 4;
+                    if (rainbowOn) {
+                        drawSelectedChipHighlight(graphics, rbX, pillsY, halfW, 12, activeColor, revealEase);
+                    } else {
+                        ravex.utility.render.KawaseBlur.drawRoundedSolid(graphics, rbX, pillsY, halfW, 12, 3, 0x16FFFFFF);
+                    }
+                    String rbLbl = "Rainbow";
+                    int tw2 = Math.round(FontRenderUtility.getStringWidth(rbLbl) * CHIP_SCALE);
+                    FontRenderUtility.drawScaled(graphics, ft, rbLbl, rbX + (halfW - tw2) / 2, ty, CHIP_SCALE,
+                        rainbowOn ? 0xFFFFFFFF : 0xFF96A0BA, false);
+
+                    // Copy & Paste color buttons
+                    long nowMs = System.currentTimeMillis();
+                    boolean copyFlash = nowMs < copyFlashUntilMs;
+                    boolean pasteFlash = nowMs < pasteFlashUntilMs;
+                    boolean canPaste = copiedColorArgb != null;
+                    boolean copyHov = mouseX >= boxX && mouseX <= boxX + halfW && mouseY >= copyY && mouseY <= copyY + 12;
+                    boolean pasteHov = canPaste && mouseX >= rbX && mouseX <= rbX + halfW && mouseY >= copyY && mouseY <= copyY + 12;
+                    int cy = copyY + Math.max(1, (12 - Math.round(FontRenderUtility.getFontHeight() * CHIP_SCALE)) / 2);
+
+                    if (copyFlash) {
+                        drawSelectedChipHighlight(graphics, boxX, copyY, halfW, 12, activeColor, revealEase);
+                    } else {
+                        ravex.utility.render.KawaseBlur.drawRoundedSolid(graphics, boxX, copyY, halfW, 12, 3, copyHov ? 0x26FFFFFF : 0x16FFFFFF);
+                    }
+                    String copyLbl = "Copy";
+                    int twCopy = Math.round(FontRenderUtility.getStringWidth(copyLbl) * CHIP_SCALE);
+                    FontRenderUtility.drawScaled(graphics, ft, copyLbl, boxX + (halfW - twCopy) / 2, cy, CHIP_SCALE,
+                        (copyFlash || copyHov) ? 0xFFFFFFFF : 0xFF96A0BA, false);
+
+                    if (pasteFlash) {
+                        drawSelectedChipHighlight(graphics, rbX, copyY, halfW, 12, activeColor, revealEase);
+                    } else {
+                        ravex.utility.render.KawaseBlur.drawRoundedSolid(graphics, rbX, copyY, halfW, 12, 3,
+                            pasteHov ? 0x26FFFFFF : (canPaste ? 0x16FFFFFF : 0x0CFFFFFF));
+                    }
+                    String pasteLbl = "Paste";
+                    int twPaste = Math.round(FontRenderUtility.getStringWidth(pasteLbl) * CHIP_SCALE);
+                    int pasteTxtCol = (pasteFlash || pasteHov) ? 0xFFFFFFFF : (canPaste ? 0xFF96A0BA : 0xFF5A6278);
+                    FontRenderUtility.drawScaled(graphics, ft, pasteLbl, rbX + (halfW - twPaste) / 2, cy, CHIP_SCALE,
+                        pasteTxtCol, false);
+                }
+            }
 
         } else if (parameter instanceof ravex.parameter.ActionParameter ap) {
             int apNameW = drawNameFit(graphics, ap.getName(), x + 8, y + 7, width - 16 - 70, 0xFFC0C0D0);
@@ -519,6 +795,9 @@ public class ParameterElement {
             String text = ravex.utility.misc.LanguageUtility.paramName(parameter.getName()) + ": " + parameter.getValue();
             drawNameFit(graphics, text, x + 8, y + 7, width - 16, 0xFFC0C0D0);
         }
+        if (revealSlide) {
+            graphics.pose().popMatrix();
+        }
         if (clipped) {
             Render2DUtility.popScissor(graphics);
         }
@@ -537,28 +816,38 @@ public class ParameterElement {
         }
 
         if (mouseX >= x && mouseX <= x + width && mouseY >= y && mouseY <= y + height) {
-            if (parameter instanceof ModeParameter mp && mp.isExpanded()) {
-                int modeY = y + 22;
-                for (String m : mp.getModes()) {
-                    if (mouseX >= x && mouseX <= x + width && mouseY >= modeY && mouseY <= modeY + 18) {
-                        mp.setValue(m);
+            if (parameter instanceof ModeParameter mp) {
+                var modes = mp.getModes();
+                var rects = layoutChips(modes, x, y + 14, width);
+                for (int i = 0; i < modes.size(); i++) {
+                    int[] rc = rects.get(i);
+                    if (mouseX >= rc[0] && mouseX <= rc[0] + rc[2] && mouseY >= rc[1] && mouseY <= rc[1] + rc[3]) {
+                        mp.setValue(modes.get(i));
                         playSound();
                         return true;
                     }
-                    modeY += 18;
                 }
+                if (button == 0) {
+                    int idx = modes.indexOf(mp.getValue());
+                    mp.setValue(modes.get((idx + 1) % modes.size()));
+                    playSound();
+                    return true;
+                }
+                return true;
             }
 
-            if (parameter instanceof MultiSelectParameter msp && msp.isExpanded()) {
-                int modeY = y + 22;
-                for (String opt : msp.getOptions()) {
-                    if (mouseX >= x && mouseX <= x + width && mouseY >= modeY && mouseY <= modeY + 18) {
-                        msp.toggle(opt);
+            if (parameter instanceof MultiSelectParameter msp) {
+                var opts = msp.getOptions();
+                var rects = layoutChips(opts, x, y + 14, width);
+                for (int i = 0; i < opts.size(); i++) {
+                    int[] rc = rects.get(i);
+                    if (mouseX >= rc[0] && mouseX <= rc[0] + rc[2] && mouseY >= rc[1] && mouseY <= rc[1] + rc[3]) {
+                        msp.toggle(opts.get(i));
                         playSound();
                         return true;
                     }
-                    modeY += 18;
                 }
+                return true;
             }
 
             if (parameter instanceof NumberParameter np) {
@@ -593,8 +882,86 @@ public class ParameterElement {
             }
 
             if (parameter instanceof ColorParameter cp) {
-                ClickGUI.activeColorParameter = cp;
-                ClickGUI.activeColorPalette = new ColorPaletteModal(cp);
+                if (cp.isExpanded() && mouseY >= y + 20) {
+                    int boxX = x + 6;
+                    int boxY = y + 20;
+                    int hueW = 9;
+                    int gap = 4;
+                    int svW = Math.max(24, width - 12 - hueW - gap);
+                    int svH = 52;
+                    int hueX = boxX + svW + gap;
+                    int alphaY = boxY + svH + 5;
+                    int alphaH = 6;
+                    int alphaW = width - 12;
+                    int pillsY = alphaY + alphaH + 5;
+                    syncInlineHsb(cp);
+                    if (mouseX >= boxX && mouseX <= boxX + svW && mouseY >= boxY && mouseY <= boxY + svH) {
+                        draggingSv = true;
+                        inlineSat = Math.max(0f, Math.min(1f, (float) (mouseX - boxX) / svW));
+                        inlineVal = 1f - Math.max(0f, Math.min(1f, (float) (mouseY - boxY) / svH));
+                        applyInlineHsb(cp);
+                        return true;
+                    }
+                    if (mouseX >= hueX && mouseX <= hueX + hueW && mouseY >= boxY && mouseY <= boxY + svH) {
+                        draggingHue = true;
+                        inlineHue = Math.max(0f, Math.min(0.999f, (float) (mouseY - boxY) / svH));
+                        applyInlineHsb(cp);
+                        return true;
+                    }
+                    if (mouseX >= boxX && mouseX <= boxX + alphaW && mouseY >= alphaY - 2 && mouseY <= alphaY + alphaH + 2) {
+                        draggingAlpha = true;
+                        inlineAlpha = Math.max(0f, Math.min(1f, (float) (mouseX - boxX) / alphaW));
+                        applyInlineHsb(cp);
+                        return true;
+                    }
+                    int halfW = (alphaW - 4) / 2;
+                    int rbX = boxX + halfW + 4;
+                    if (mouseY >= pillsY && mouseY <= pillsY + 12) {
+                        if (mouseX >= boxX && mouseX <= boxX + halfW) {
+                            boolean next = !cp.isThemeSync();
+                            cp.setThemeSync(next);
+                            if (next) cp.setRainbow(false);
+                            playSound();
+                            return true;
+                        }
+                        if (mouseX >= rbX && mouseX <= rbX + halfW) {
+                            boolean next = !cp.isRainbow();
+                            cp.setRainbow(next);
+                            if (next) cp.setThemeSync(false);
+                            playSound();
+                            return true;
+                        }
+                    }
+                    int copyY = pillsY + 15;
+                    if (mouseY >= copyY && mouseY <= copyY + 12) {
+                        if (mouseX >= boxX && mouseX <= boxX + halfW) {
+                            copiedColorArgb = cp.getValue();
+                            copiedColorTheme = cp.isThemeSync();
+                            copiedColorRainbow = cp.isRainbow();
+                            copyFlashUntilMs = System.currentTimeMillis() + 500L;
+                            try {
+                                String hex = String.format("#%08X", copiedColorArgb);
+                                org.lwjgl.glfw.GLFW.glfwSetClipboardString(MinecraftWrapper.getWrapper().getWindow().handle(), hex);
+                            } catch (Throwable ignored) {}
+                            playSound();
+                            return true;
+                        }
+                        if (mouseX >= rbX && mouseX <= rbX + halfW && copiedColorArgb != null) {
+                            cp.setThemeSync(copiedColorTheme);
+                            cp.setRainbow(copiedColorRainbow);
+                            if (!copiedColorTheme && !copiedColorRainbow) {
+                                cp.setValue(copiedColorArgb);
+                            }
+                            lastSyncedColor = 0;
+                            syncInlineHsb(cp);
+                            pasteFlashUntilMs = System.currentTimeMillis() + 500L;
+                            playSound();
+                            return true;
+                        }
+                    }
+                    return true;
+                }
+                cp.setExpanded(!cp.isExpanded());
                 playSound();
                 return true;
             }

@@ -34,7 +34,7 @@ public class MixinConnection {
                     || movePacket instanceof net.minecraft.network.protocol.game.ServerboundMovePlayerPacket.PosRot)) {
             if (Modules.enabled(ravex.modules.player.PacketMine.class)) {
                 ravex.modules.player.PacketMine pm = Modules.get(ravex.modules.player.PacketMine.class);
-                if (pm != null && "Strict".equals(pm.rotate) && ravex.modules.player.PacketMine.silentRotation.hasRotation) {
+                if (pm != null && ravex.modules.player.PacketMine.silentRotation.hasRotation) {
                     var accessor = (ravex.mixin.network.AccessorServerboundMovePlayerPacket) (Object) movePacket;
                     accessor.setyRot(ravex.modules.player.PacketMine.silentRotation.yaw);
                     accessor.setxRot(ravex.modules.player.PacketMine.silentRotation.pitch);

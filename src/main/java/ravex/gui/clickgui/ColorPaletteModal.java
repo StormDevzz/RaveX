@@ -245,8 +245,15 @@ public class ColorPaletteModal {
             int fallbackColor = ColorUtility.withAlpha(0x0D0D14, Math.round(212 * ease));
             ravex.utility.render.KawaseBlur.drawRoundedSolid(graphics, mx, my, modalWidth, modalHeight, 8, fallbackColor);
         }
-        int modalOutline = ColorUtility.withAlpha(ColorUtility.getActiveColor(), Math.round(150 * ease));
-        ravex.utility.render.KawaseBlur.drawRoundedOutline(graphics, mx, my, modalWidth, modalHeight, 8, 1.0f, modalOutline);
+        var modalCg = ModuleManager.get(ClickGui.class);
+        if (modalCg != null && modalCg.outlines) {
+            int outCol = modalCg.outlineColor;
+            int outA = Math.round(((outCol >>> 24) & 0xFF) * ease);
+            if (outA > 1) {
+                ravex.utility.render.KawaseBlur.drawRoundedOutline(graphics, mx, my, modalWidth, modalHeight, 8, 1.0f,
+                    ColorUtility.withAlpha(outCol, outA));
+            }
+        }
 
         int activeColor = getArgb() | 0xFF000000;
 

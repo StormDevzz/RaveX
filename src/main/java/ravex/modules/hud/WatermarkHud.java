@@ -26,12 +26,45 @@ public class WatermarkHud extends ravex.modules.Module {
     @Parameter(name = "CustomText")
     public String customText = "RaveX";
     @Parameter(name = "ShowVersion")
-    public boolean showVersion = true;
+    public boolean showVersion = false;
+    @Parameter(name = "ShowUser")
+    public boolean showUser = true;
+    @Parameter(name = "ShowFps")
+    public boolean showFps = true;
+    @Parameter(name = "ShowTime")
+    public boolean showTime = true;
     // animated reveal when a world is joined
     @Parameter(name = "Intro")
     public boolean intro = false;
     @Parameter(name = "IntroSpeed", min = 0.5, max = 2.0, step = 0.1, visible = "intro")
     public double introSpeed = 1.0;
+
+    private static final ravex.utility.nativelib.NativeLibraryUtility NATIVE =
+        ravex.utility.nativelib.NativeLibraryUtility.of("ravex_jni");
+    private static String cachedLocalTime = "00:00:00";
+    private static long lastTimePollMs = 0L;
+
+    public static native String nativeGetLocalTime();
+
+    private static String resolveRegionalLocalTime() {
+        long now = System.currentTimeMillis();
+        if (now - lastTimePollMs < 250L && cachedLocalTime != null && !cachedLocalTime.isEmpty()) {
+            return cachedLocalTime;
+        }
+        lastTimePollMs = now;
+        if (NATIVE.isLoaded()) {
+            try {
+                String nativeTime = nativeGetLocalTime();
+                if (nativeTime != null && !nativeTime.isEmpty()) {
+                    cachedLocalTime = nativeTime;
+                    return cachedLocalTime;
+                }
+            } catch (UnsatisfiedLinkError ignored) {}
+        }
+        java.time.LocalTime lt = java.time.LocalTime.now();
+        cachedLocalTime = String.format("%02d:%02d:%02d", lt.getHour(), lt.getMinute(), lt.getSecond());
+        return cachedLocalTime;
+    }
 
     private static final Identifier LOGO = Identifier.fromNamespaceAndPath("ravex", "textures/ravexv2");
     private static final int LOGO_W = 1220;
@@ -51,11 +84,11 @@ public class WatermarkHud extends ravex.modules.Module {
     private static boolean lastIntroEnabled;
 
     public WatermarkHud() {
-        super("WatermarkHud", 10, 10, 110, 22);
-        setX(10);
-        setY(10);
-        setWidth(110);
-        setHeight(22);
+        super("WatermarkHud", 6, 6, 170, 16);
+        setX(6);
+        setY(6);
+        setWidth(170);
+        setHeight(16);
     }
 
     private static void ensureLogo() {
@@ -166,22 +199,46 @@ public class WatermarkHud extends ravex.modules.Module {
         boolean showText = !"Logo Only".equals(mode);
 
         float aspect = (float) LOGO_W / LOGO_H;
-        int logoH = 16;
-        int logoW = (int) (logoH * aspect);
+        int logoH = 11;
+        int logoW = Math.max(8, Math.round(logoH * aspect));
 
         String text = (customText != null && !customText.isEmpty()) ? customText : "RaveX";
+        String verStr = showVersion ? " " + RaveX.version : "";
 
-        String verStr = showVersion ? " v" + RaveX.version : "";
+        String userStr = "";
+        if (showUser) {
+            var p = mc0.getPlayer();
+            if (p != null) {
+                userStr = p.getName().getString();
+            } else {
+                userStr = "Player";
+            }
+        }
+        String fpsVal = showFps ? String.valueOf(mc0.getFps()) : "";
+        String fpsLabel = showFps ? " Fps" : "";
+        String timeStr = showTime ? resolveRegionalLocalTime() : "";
 
+        int sepGap = 9;
+        int miniIcon = 9;
+        int miniGap = 3;
         int contentW = 0;
         if (showLogo) contentW += logoW;
-        if (showLogo && showText) contentW += 5;
+        if (showLogo && showText) contentW += 4;
         if (showText) {
             contentW += HudRendererUtility.textWidth(text) + HudRendererUtility.textWidth(verStr);
         }
+        if (showUser && !userStr.isEmpty()) {
+            contentW += sepGap + miniIcon + miniGap + HudRendererUtility.textWidth(userStr);
+        }
+        if (showFps) {
+            contentW += sepGap + miniIcon + miniGap + HudRendererUtility.textWidth(fpsVal) + HudRendererUtility.textWidth(fpsLabel);
+        }
+        if (showTime) {
+            contentW += sepGap + miniIcon + miniGap + HudRendererUtility.textWidth(timeStr);
+        }
 
         int pw = contentW + (background ? 12 : 4);
-        int ph = 22;
+        int ph = 16;
         setWidth(pw);
         setHeight(ph);
 
@@ -193,6 +250,12 @@ public class WatermarkHud extends ravex.modules.Module {
         }
 
         int cx = bx + (background ? 6 : 2);
+        int ty = by + (ph - HudRendererUtility.fontHeight()) / 2;
+        int alpha255 = Math.round(255 * (introT >= 1f ? 1f : window(introT, 0.2f, 0.7f)));
+        int sepCol = ColorUtility.withAlpha(0xFFFFFF, Math.round(34 * (alpha255 / 255f)));
+        int iconTint = ColorUtility.withAlpha(0xFFDCE3F5, alpha255);
+        float iconY = by + (ph - miniIcon) * 0.5f;
+
         if (showLogo) {
             int ly = by + (ph - logoH) / 2;
             float logoScale = 1f;
@@ -211,35 +274,55 @@ public class WatermarkHud extends ravex.modules.Module {
             if (logoScale != 1f) {
                 graphics.pose().popMatrix();
             }
-            if (introT < 1f) {
-                float sp = (introT - 0.08f) / 0.5f;
-                if (sp > 0f && sp < 1f) {
-                    float sa = (float) Math.sin(sp * Math.PI);
-                    int bandX = cx + (int) (logoW * sp);
-                    int bandW = Math.max(2, logoW / 9);
-                    Render2DUtility.drawRound(graphics, bandX - bandW, ly, bandW, logoH, 2,
-                        ColorUtility.withAlpha(0xFFFFFFFF, (int) (70 * sa)));
-                    Render2DUtility.drawRound(graphics, bandX, ly, Math.max(1, bandW / 2), logoH, 2,
-                        ColorUtility.withAlpha(0xFFFFFFFF, (int) (140 * sa)));
-                }
-            }
-            cx += logoW + 5;
+            cx += logoW + (showText ? 4 : 0);
         }
 
         if (showText) {
-            float textA = introT >= 1f ? 1f : window(introT, 0.3f, 0.65f);
-            float shift = introT >= 1f ? 0f : -10f * (1f - textA);
-            int tx = cx + (int) shift;
-            int ty = by + (ph - HudRendererUtility.fontHeight()) / 2;
-
+            float textA = introT >= 1f ? 1f : window(introT, 0.25f, 0.65f);
+            int tx = cx;
             HudRendererUtility.drawText(graphics, text, tx, ty,
-                ColorUtility.withAlpha(textColor, (int) (255 * textA)), true);
+                ColorUtility.withAlpha(textColor, Math.round(255 * textA)), false);
             tx += HudRendererUtility.textWidth(text);
-
             if (!verStr.isEmpty()) {
-                float verA = introT >= 1f ? 1f : window(introT, 0.6f, 0.9f);
+                float verA = introT >= 1f ? 1f : window(introT, 0.5f, 0.9f);
                 drawVersionShimmer(graphics, verStr, tx, ty, verA);
+                tx += HudRendererUtility.textWidth(verStr);
             }
+            cx = tx;
+        }
+
+        if (showUser && !userStr.isEmpty()) {
+            graphics.fill(cx + 4, by + 4, cx + 5, by + ph - 4, sepCol);
+            cx += sepGap;
+            ravex.utility.render.TextureLoaderUtility.drawCrispHudIcon(
+                graphics, ravex.utility.render.TextureLoaderUtility.USER_HUD_ICON,
+                cx, iconY, miniIcon, iconTint);
+            cx += miniIcon + miniGap;
+            HudRendererUtility.drawText(graphics, userStr, cx, ty, ColorUtility.withAlpha(0xFFE4E8F5, alpha255), false);
+            cx += HudRendererUtility.textWidth(userStr);
+        }
+
+        if (showFps) {
+            graphics.fill(cx + 4, by + 4, cx + 5, by + ph - 4, sepCol);
+            cx += sepGap;
+            ravex.utility.render.TextureLoaderUtility.drawCrispHudIcon(
+                graphics, ravex.utility.render.TextureLoaderUtility.HUD_FPS_WHITE,
+                cx, iconY, miniIcon, iconTint);
+            cx += miniIcon + miniGap;
+            HudRendererUtility.drawText(graphics, fpsVal, cx, ty, ColorUtility.withAlpha(0xFFF2F5FF, alpha255), false);
+            cx += HudRendererUtility.textWidth(fpsVal);
+            HudRendererUtility.drawText(graphics, fpsLabel, cx, ty, ColorUtility.withAlpha(0xFF9EA6BE, alpha255), false);
+            cx += HudRendererUtility.textWidth(fpsLabel);
+        }
+
+        if (showTime) {
+            graphics.fill(cx + 4, by + 4, cx + 5, by + ph - 4, sepCol);
+            cx += sepGap;
+            ravex.utility.render.TextureLoaderUtility.drawCrispHudIcon(
+                graphics, ravex.utility.render.TextureLoaderUtility.CLOCK_HUD_ICON,
+                cx, iconY, miniIcon, iconTint);
+            cx += miniIcon + miniGap;
+            HudRendererUtility.drawText(graphics, timeStr, cx, ty, ColorUtility.withAlpha(0xFFDCE2F2, alpha255), false);
         }
     }
 }

@@ -1,0 +1,376 @@
+name: Release
+
+on:
+  push:
+    branches: [main, master]
+    tags: ['*']
+  issues:
+    types: [opened, closed, reopened, edited]
+  workflow_dispatch:
+
+concurrency:
+  group: release-${{ github.ref }}
+  cancel-in-progress: false
+
+jobs:
+  native-windows:
+    if: github.event_name != 'issues'
+    runs-on: windows-2022
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+
+      - name: Set up JDK 21
+        uses: actions/setup-java@v4
+        with:
+          java-version: '21'
+          distribution: 'temurin'
+
+      - name: Setup MSVC (x64)
+        uses: ilammy/msvc-dev-cmd@v1
+        with:
+          arch: x64
+
+      - name: Setup Gradle
+        uses: gradle/actions/setup-gradle@v4
+
+      - name: Build C++ Natives (CMake + MSVC)
+        run: |
+          cmake -S src\main\cpp -B build\native -G "Visual Studio 17 2022" -A x64 -DCMAKE_BUILD_TYPE=Release -DBUILD_LAUNCHER=OFF
+          cmake --build build\native --config Release --parallel
+
+      - name: Copy DLLs to natives folder
+        shell: pwsh
+        run: |
+          New-Item -ItemType Directory -Force -Path "src\main\resources\assets\ravex\natives" | Out-Null
+          Get-ChildItem -Path "build\native" -Recurse -Filter "*.dll" | Copy-Item -Destination "src\main\resources\assets\ravex\natives" -Force
+
+      - name: Build KickX Launcher (Windows)
+        run: |
+          cmake -S src/main/cpp/launcher/windows -B build/launcher-windows -G "Visual Studio 17 2022" -A x64 -DCMAKE_BUILD_TYPE=Release
+          cmake --build build/launcher-windows --config Release --parallel
+
+      - name: Package Windows Launcher
+        shell: pwsh
+        run: |
+          New-Item -ItemType Directory -Force -Path "dist/launcher-windows" | Out-Null
+          Copy-Item -Path "build/launcher-windows/Release/KickXSetup.exe" -Destination "dist/launcher-windows/" -Force -ErrorAction SilentlyContinue
+          Copy-Item -Path "build/launcher-windows/Release/kickx_launcher.exe" -Destination "dist/launcher-windows/" -Force -ErrorAction SilentlyContinue
+          Copy-Item -Path "build/launcher-windows/KickXSetup.exe" -Destination "dist/launcher-windows/" -Force -ErrorAction SilentlyContinue
+          Copy-Item -Path "build/launcher-windows/kickx_launcher.exe" -Destination "dist/launcher-windows/" -Force -ErrorAction SilentlyContinue
+          Copy-Item -Path "src/main/cpp/launcher/windows/README.md" -Destination "dist/launcher-windows/" -Force -ErrorAction SilentlyContinue
+
+      - name: Build Java Mod
+        run: ./gradlew.bat build
+
+      - name: Upload Windows natives
+        uses: actions/upload-artifact@v4
+        with:
+          name: ravex-natives-windows
+          path: src/main/resources/assets/ravex/natives/*.dll
+
+      - name: Upload Windows Launcher
+        uses: actions/upload-artifact@v4
+        with:
+          name: kickx-launcher-windows
+          path: dist/launcher-windows/
+
+  native-linux:
+    if: github.event_name != 'issues'
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+
+      - name: Install Build Dependencies
+        run: |
+          sudo apt-get update -qq
+          sudo apt-get install -y -qq \
+            cmake g++ pkg-config \
+            libgtk-3-dev libx11-dev libxtst-dev libssl-dev libpcap-dev \
+            libdbus-1-dev libcurl4-openssl-dev libpng-dev libjpeg-dev
+
+      - name: Set up JDK 21
+        uses: actions/setup-java@v4
+        with:
+          java-version: '21'
+          distribution: 'temurin'
+
+      - name: Setup Gradle
+        uses: gradle/actions/setup-gradle@v4
+
+      - name: Build C++ Natives (CMake + GCC)
+        run: |
+          cmake -S src/main/cpp -B build/native -DCMAKE_BUILD_TYPE=Release -DBUILD_LAUNCHER=OFF
+          cmake --build build/native --config Release -j$(nproc)
+
+      - name: Copy .so files to natives folder
+        run: |
+          mkdir -p src/main/resources/assets/ravex/natives
+          find build/native -name "*.so" -exec cp -v {} src/main/resources/assets/ravex/natives/ \;
+
+      - name: Build KickX Launcher (Linux)
+        run: |
+          cmake -S src/main/cpp/launcher/linux -B build/launcher-linux -DCMAKE_BUILD_TYPE=Release
+          cmake --build build/launcher-linux --config Release -j$(nproc)
+
+      - name: Package Linux Launcher
+        run: |
+          mkdir -p dist/launcher-linux
+          cp -v build/launcher-linux/kickx_launcher dist/launcher-linux/ || true
+          chmod +x dist/launcher-linux/kickx_launcher || true
+
+      - name: Build Java Mod
+        run: ./gradlew build
+
+      - name: Upload Linux natives
+        uses: actions/upload-artifact@v4
+        with:
+          name: ravex-natives-linux
+          path: src/main/resources/assets/ravex/natives/*.so
+
+      - name: Upload Linux Launcher
+        uses: actions/upload-artifact@v4
+        with:
+          name: kickx-launcher-linux
+          path: dist/launcher-linux/
+
+  release:
+    if: github.event_name != 'issues'
+    needs: [native-windows, native-linux]
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+    outputs:
+      build_status: ${{ steps.compile.outputs.build_status }}
+      build_duration: ${{ steps.compile.outputs.build_duration }}
+      jar_name: ${{ steps.compile.outputs.jar_name }}
+      jar_size: ${{ steps.compile.outputs.jar_size }}
+      release_version: ${{ steps.release.outputs.release_version }}
+      release_tag: ${{ steps.release.outputs.release_tag }}
+      release_outcome: ${{ steps.release.outputs.release_outcome }}
+      delete_status: ${{ steps.release.outputs.delete_status }}
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+
+      - name: Download Windows natives
+        uses: actions/download-artifact@v4
+        with:
+          name: ravex-natives-windows
+          path: src/main/resources/assets/ravex/natives/
+
+      - name: Download Linux natives
+        uses: actions/download-artifact@v4
+        with:
+          name: ravex-natives-linux
+          path: src/main/resources/assets/ravex/natives/
+
+      - name: Download Windows Launcher
+        uses: actions/download-artifact@v4
+        with:
+          name: kickx-launcher-windows
+          path: dist/launcher-windows/
+
+      - name: Download Linux Launcher
+        uses: actions/download-artifact@v4
+        with:
+          name: kickx-launcher-linux
+          path: dist/launcher-linux/
+
+      - name: Download Baritone for Minecraft 1.21.11
+        run: |
+          BARITONE_VERSION="1.17.0"
+          BARITONE_FILE="baritone-api-fabric-${BARITONE_VERSION}.jar"
+          BARITONE_URL="https://github.com/cabaletta/baritone/releases/download/v${BARITONE_VERSION}/${BARITONE_FILE}"
+          mkdir -p dist
+          curl -fL --retry 3 --retry-delay 2 -o "dist/${BARITONE_FILE}" "${BARITONE_URL}"
+          echo "BARITONE_FILE=dist/${BARITONE_FILE}" >> $GITHUB_ENV
+
+      - name: Set up JDK 21
+        uses: actions/setup-java@v4
+        with:
+          java-version: '21'
+          distribution: 'temurin'
+
+      - name: Setup Gradle
+        uses: gradle/actions/setup-gradle@v4
+
+      - name: Compile RaveX
+        id: compile
+        run: |
+          START_TIME=$(date +%s)
+          if ./gradlew build; then
+            DURATION=$(( $(date +%s) - START_TIME ))
+            echo "build_status=success" >> $GITHUB_OUTPUT
+            echo "build_duration=$DURATION" >> $GITHUB_OUTPUT
+            JAR_FILE=$(ls build/libs/*.jar 2>/dev/null | grep -v sources | grep -v slim | head -1 || true)
+            if [ -f "$JAR_FILE" ]; then
+              echo "jar_name=$(basename "$JAR_FILE")" >> $GITHUB_OUTPUT
+              echo "jar_size=$(du -h "$JAR_FILE" | cut -f1)" >> $GITHUB_OUTPUT
+            else
+              echo "jar_name=Not Found" >> $GITHUB_OUTPUT
+              echo "jar_size=N/A" >> $GITHUB_OUTPUT
+            fi
+          else
+            DURATION=$(( $(date +%s) - START_TIME ))
+            echo "build_status=failed" >> $GITHUB_OUTPUT
+            echo "build_duration=$DURATION" >> $GITHUB_OUTPUT
+            exit 1
+          fi
+
+      - name: Manage Release
+        if: (github.ref_name == 'main' || github.ref_name == 'master') && steps.compile.outputs.build_status == 'success'
+        id: release
+        env:
+          GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: |
+          VERSION=$(grep mod_version gradle.properties | cut -d= -f2 | tr -d ' ')
+          TAG="ravex${VERSION//./}"
+          JAR=$(ls build/libs/*.jar 2>/dev/null | grep -v sources | grep -v slim | head -1 || true)
+          if [ -z "$JAR" ] || [ ! -f "$JAR" ]; then
+            echo "release_outcome=failed_no_jar" >> $GITHUB_OUTPUT
+            exit 1
+          fi
+          echo "Version: $VERSION, Tag: $TAG, Jar: $JAR"
+
+          LAUNCHER_VERSION=$(sed -n 's/.*#define[[:space:]]*RAVEX_VERSION[[:space:]]*"\([^"]*\)".*/\1/p' src/main/cpp/launcher/windows/core/build_info.h.in | head -n1)
+          if [ -z "$LAUNCHER_VERSION" ]; then LAUNCHER_VERSION="unknown"; fi
+          LINUX_LAUNCHER_VERSION=$(cat src/main/cpp/launcher/linux/VERSION 2>/dev/null || true)
+          if [ -z "$LINUX_LAUNCHER_VERSION" ]; then LINUX_LAUNCHER_VERSION="1.3"; fi
+
+          LAUNCHER_FILES=""
+          if [ -d "dist/launcher-windows" ] && [ -n "$(ls -A dist/launcher-windows 2>/dev/null)" ]; then
+            (cd dist/launcher-windows && zip -r ../KickX-Launcher-Windows-${LAUNCHER_VERSION}.zip . >/dev/null 2>&1) || (cd dist/launcher-windows && zip -r ../KickX-Launcher-Windows.zip . >/dev/null 2>&1) || true
+            if [ -f "dist/KickX-Launcher-Windows-${LAUNCHER_VERSION}.zip" ]; then LAUNCHER_FILES="$LAUNCHER_FILES dist/KickX-Launcher-Windows-${LAUNCHER_VERSION}.zip"
+            elif [ -f "dist/KickX-Launcher-Windows.zip" ]; then LAUNCHER_FILES="$LAUNCHER_FILES dist/KickX-Launcher-Windows.zip"
+            else LAUNCHER_FILES="$LAUNCHER_FILES dist/launcher-windows/*"; fi
+          fi
+          if [ -f "dist/launcher-linux/kickx_launcher" ]; then
+            cp -v dist/launcher-linux/kickx_launcher dist/kickx-launcher-linux 2>/dev/null || true
+            chmod +x dist/kickx-launcher-linux 2>/dev/null || true
+            tar -czf dist/KickX-Launcher-Linux-${LINUX_LAUNCHER_VERSION}.tar.gz -C dist kickx-launcher-linux >/dev/null 2>&1 || tar -czf dist/KickX-Launcher-Linux.tar.gz -C dist/launcher-linux . >/dev/null 2>&1 || true
+            if [ -f "dist/KickX-Launcher-Linux-${LINUX_LAUNCHER_VERSION}.tar.gz" ]; then LAUNCHER_FILES="$LAUNCHER_FILES dist/KickX-Launcher-Linux-${LINUX_LAUNCHER_VERSION}.tar.gz"
+            elif [ -f "dist/KickX-Launcher-Linux.tar.gz" ]; then LAUNCHER_FILES="$LAUNCHER_FILES dist/KickX-Launcher-Linux.tar.gz"
+            else LAUNCHER_FILES="$LAUNCHER_FILES dist/launcher-linux/kickx_launcher"; fi
+          fi
+          echo "launcher_files=$LAUNCHER_FILES" >> $GITHUB_OUTPUT
+
+          printf '%s' "$LAUNCHER_VERSION" > dist/kickx-version.txt
+          VERIFY_FILES=()
+          if [ -f "$JAR" ]; then VERIFY_FILES+=("$JAR"); fi
+          for f in \
+            "dist/KickX-Launcher-Windows-${LAUNCHER_VERSION}.zip" \
+            "dist/KickX-Launcher-Windows.zip" \
+            "dist/KickX-Launcher-Linux-${LINUX_LAUNCHER_VERSION}.tar.gz" \
+            "dist/KickX-Launcher-Linux.tar.gz" \
+            "dist/launcher-windows/KickXSetup.exe" \
+            "dist/launcher-windows/kickx_launcher.exe" \
+            "dist/kickx-launcher-linux" \
+            "${BARITONE_FILE}"; do
+            if [ -f "$f" ]; then VERIFY_FILES+=("$f"); fi
+          done
+
+          cp .github/RELEASE_NOTES.md dist/RELEASE_NOTES_FULL.md
+          {
+            echo ""
+            echo "## Bundled Baritone"
+            echo ""
+            echo "This release ships \`${BARITONE_FILE}\` - drop it into \`mods\` next to RaveX and the \`Baritone\`, \`PauseBaritone\` and the Baritone mode of \`AutoWalk\` unlock automatically."
+            echo ""
+            echo "## File verification"
+            echo ""
+            echo "Every release automatically ships a \`SHA256SUMS.txt\` - compare the hash of your downloaded file against it:"
+            echo ""
+            echo "* Windows (PowerShell): \`Get-FileHash .\\<file> -Algorithm SHA256\`"
+            echo "* Linux: \`sha256sum -c SHA256SUMS.txt\`"
+            echo ""
+            echo "You can also double check any release file on VirusTotal yourself: open https://www.virustotal.com, upload the downloaded file or paste its SHA-256 hash, and read the community scan results."
+          } >> dist/RELEASE_NOTES_FULL.md
+
+          : > dist/SHA256SUMS.txt
+          for f in "${VERIFY_FILES[@]}"; do
+            h=$(sha256sum "$f" | cut -d' ' -f1)
+            printf '%s  %s\n' "$h" "$(basename "$f")" >> dist/SHA256SUMS.txt
+          done
+
+          EXTRA_ASSETS=()
+          if ls dist/KickX-Launcher-Windows*.zip >/dev/null 2>&1; then
+            if [ -f "dist/launcher-windows/KickXSetup.exe" ]; then EXTRA_ASSETS+=("dist/launcher-windows/KickXSetup.exe"); fi
+            if [ -f "dist/launcher-windows/kickx_launcher.exe" ]; then EXTRA_ASSETS+=("dist/launcher-windows/kickx_launcher.exe"); fi
+          fi
+
+          DELETE_STATUS="skipped"
+          if gh release delete "$TAG" --yes 2>/dev/null; then DELETE_STATUS="deleted/cleaned"; fi
+          if git push --delete origin "$TAG" 2>/dev/null; then DELETE_STATUS="deleted/cleaned"; fi
+          echo "delete_status=$DELETE_STATUS" >> $GITHUB_OUTPUT
+
+          if gh release create "$TAG" "$JAR" "$BARITONE_FILE" $LAUNCHER_FILES "${EXTRA_ASSETS[@]}" dist/SHA256SUMS.txt dist/kickx-version.txt --title "RaveX $VERSION" --notes-file dist/RELEASE_NOTES_FULL.md --latest; then
+            echo "release_outcome=created" >> $GITHUB_OUTPUT
+            echo "release_version=$VERSION" >> $GITHUB_OUTPUT
+            echo "release_tag=$TAG" >> $GITHUB_OUTPUT
+          else
+            echo "release_outcome=failed_creation" >> $GITHUB_OUTPUT
+            exit 1
+          fi
+
+  notify:
+    if: always() && github.event_name != 'issues'
+    needs: [native-windows, native-linux, release]
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+
+      - name: Resolve notification mode
+        id: ctx
+        run: |
+          FAILED=""
+          if [ "${{ needs.native-windows.result }}" = "failure" ]; then FAILED="$FAILED native-windows"; fi
+          if [ "${{ needs.native-linux.result }}" = "failure" ]; then FAILED="$FAILED native-linux"; fi
+          if [ "${{ needs.release.result }}" = "failure" ]; then FAILED="$FAILED release"; fi
+          if [ "${{ needs.release.result }}" = "success" ] && [ -z "$FAILED" ]; then
+            echo "mode=push" >> $GITHUB_OUTPUT
+          else
+            if [ -z "$FAILED" ]; then FAILED="unknown"; fi
+            echo "mode=failure" >> $GITHUB_OUTPUT
+            echo "failed_jobs=$FAILED" >> $GITHUB_OUTPUT
+          fi
+
+      - name: Send Telegram + Discord notification
+        uses: ./.github/actions/notify
+        with:
+          mode: ${{ steps.ctx.outputs.mode }}
+          discord-webhook: ${{ secrets.GIT_LOG }}
+          telegram-token: ${{ secrets.TG_TOKEN }}
+          telegram-channel: ${{ secrets.CHANNEL_ID }}
+          build-status: ${{ needs.release.outputs.build_status }}
+          build-duration: ${{ needs.release.outputs.build_duration }}
+          jar-name: ${{ needs.release.outputs.jar_name }}
+          jar-size: ${{ needs.release.outputs.jar_size }}
+          release-version: ${{ needs.release.outputs.release_version }}
+          release-tag: ${{ needs.release.outputs.release_tag }}
+          release-outcome: ${{ needs.release.outputs.release_outcome }}
+          delete-status: ${{ needs.release.outputs.delete_status }}
+          failed-jobs: ${{ steps.ctx.outputs.failed_jobs }}
+
+  issues-notify:
+    if: github.event_name == 'issues'
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+
+      - name: Send Telegram + Discord issue notification
+        uses: ./.github/actions/notify
+        with:
+          mode: issues
+          issues-discord-webhook: ${{ secrets.GIT_ISSUES }}
+          telegram-token: ${{ secrets.TG_TOKEN }}
+          telegram-channel: ${{ secrets.CHANNEL_ID }}
+          issue-title: ${{ github.event.issue.title }}
+          issue-body: ${{ github.event.issue.body }}
+          issue-url: ${{ github.event.issue.html_url }}
+          issue-number: ${{ github.event.issue.number }}
+          issue-action: ${{ github.event.issue.action }}
+          issue-creator: ${{ github.event.issue.user.login }}

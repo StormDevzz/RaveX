@@ -102,7 +102,8 @@ private static final Identifier ICON = TextureLoaderUtility.HUD_CURRENCY_WHITE;
     public void render(GuiGraphics graphics, float partialTicks) {
         if (!Modules.enabled(Hud.class)) return;
         var mc = MinecraftWrapper.getWrapper();
-        if (mc.getPlayer() == null || mc.getLevel() == null) return;
+        boolean inEditor = mc.getScreen() instanceof ravex.gui.hudeditor.HudEditorScreen;
+        if ((mc.getPlayer() == null || mc.getLevel() == null) && !inEditor) return;
         long now = System.currentTimeMillis();
         if (now - lastFetchMs > 600000) {
             lastFetchMs = now;
@@ -151,9 +152,13 @@ private static final Identifier ICON = TextureLoaderUtility.HUD_CURRENCY_WHITE;
         setWidth(pw);
         setHeight(ph);
         int bx = getX(), by = getY();
+        int ac = ColorUtility.setAlpha(ColorUtility.getActiveColor(), 255);
         HudRendererUtility.drawBackground(graphics, bx, by, pw, ph);
-        ravex.utility.render.FontRenderUtility.drawString(graphics, "CurrencyRates", bx + 4, by + 4, ColorUtility.getActiveColor(), false);
-        HudRendererUtility.drawIcon(graphics, ICON, bx + pw - 4 - IS, by + 4, ColorUtility.getActiveColor());
+        ravex.utility.render.FontRenderUtility.drawString(graphics, "CurrencyRates", bx + 5, by + 4, 0xFFF0F3FC, false);
+        int iconSize = 10;
+        int iconCol = ColorUtility.interpolate(0xFFFFFFFF, ac, 0.45f);
+        TextureLoaderUtility.drawCrispHudIcon(graphics, ICON, bx + pw - 5 - iconSize, by + 3.5f, iconSize, iconCol);
+        graphics.fill(bx + 5, by + 15, bx + pw - 5, by + 16, 0x1AFFFFFF);
         int cy = by + 18;
         for (DisplayPair dp : active) {
             ravex.utility.render.FontRenderUtility.drawString(graphics, dp.label, bx + 8, cy, 0xFF8080A0, false);

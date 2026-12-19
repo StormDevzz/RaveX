@@ -24,6 +24,9 @@ public class MixinParticleEngine {
 
     @Inject(method = "createParticle", at = @At("HEAD"), cancellable = true)
     private void onCreateParticle(ParticleOptions options, double x, double y, double z, double dx, double dy, double dz, CallbackInfoReturnable<Particle> cir) {
+        if (options.getType() == ParticleTypes.FIREWORK) {
+            return;
+        }
         if (Modules.enabled(NoRender.class)) {
             net.minecraft.client.Minecraft mc = MinecraftWrapper.getInstance();
             net.minecraft.world.entity.Entity cam = mc.getCameraEntity();
@@ -55,7 +58,6 @@ public class MixinParticleEngine {
                 options.getType() == ParticleTypes.FLAME ||
                 options.getType() == ParticleTypes.SMALL_FLAME ||
                 options.getType() == ParticleTypes.FLASH ||
-                options.getType() == ParticleTypes.FIREWORK ||
                 options.getType() == ParticleTypes.DRAGON_BREATH ||
                 options.getType() == ParticleTypes.GUST ||
                 options.getType() == ParticleTypes.GUST_EMITTER_LARGE ||
@@ -90,6 +92,11 @@ public class MixinParticleEngine {
     @Inject(method = "add", at = @At("HEAD"), cancellable = true)
     private void onAdd(Particle particle, CallbackInfo ci) {
         if (Modules.enabled(NoRender.class)) {
+            if (Modules.get(NoRender.class).explosions
+                    && particle.getClass().getEnclosingClass() == net.minecraft.client.particle.FireworkParticles.class) {
+                ci.cancel();
+                return;
+            }
             if (Modules.get(NoRender.class).blockParticles && particle instanceof net.minecraft.client.particle.TerrainParticle) {
                 ci.cancel();
                 return;

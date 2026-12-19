@@ -267,6 +267,37 @@ public class Render2DUtility {
         return smoothCircleTex;
     }
 
+    private static Identifier smoothCheckmarkTex = null;
+
+    public static Identifier getSmoothCheckmark() {
+        if (smoothCheckmarkTex == null) {
+            int size = 128;
+            NativeImage img = new NativeImage(size, size, true);
+            float ax = size * 0.22f, ay = size * 0.52f;
+            float bx = size * 0.43f, by = size * 0.73f;
+            float cx = size * 0.80f, cy = size * 0.29f;
+            float halfW = size * 0.088f;
+            float aa = 2.0f;
+            for (int y = 0; y < size; y++) {
+                for (int x = 0; x < size; x++) {
+                    float px = x + 0.5f;
+                    float py = y + 0.5f;
+                    float d1 = distToSeg(px, py, ax, ay, bx, by);
+                    float d2 = distToSeg(px, py, bx, by, cx, cy);
+                    float d = Math.min(d1, d2) - halfW;
+                    float cov = Math.max(0f, Math.min(1f, 0.5f - d / aa));
+                    int a = Math.round(cov * 255f);
+                    img.setPixel(x, y, a > 0 ? ((a << 24) | 0x00FFFFFF) : 0);
+                }
+            }
+            DynamicTexture tex = new DynamicTexture(() -> "smooth_checkmark_hd", img);
+            setLinearSampler(tex);
+            smoothCheckmarkTex = Identifier.fromNamespaceAndPath("ravex", "smooth_checkmark_hd");
+            MinecraftWrapper.getWrapper().getTextureManager().register(smoothCheckmarkTex, tex);
+        }
+        return smoothCheckmarkTex;
+    }
+
     public static Identifier getSmoothRing(float thicknessRatio) {
         // ROOT locale, other locales use a comma and break the id
         String key = String.format(java.util.Locale.ROOT, "%.2f", thicknessRatio);
@@ -1794,21 +1825,21 @@ public class Render2DUtility {
 
         // 1. Subtle soft shadow behind card
         drawNineSliceShadow(graphics, x, y, w, h, radius, 4,
-            ColorUtility.multiplyAlpha(0x35000000, alpha));
+            ColorUtility.multiplyAlpha(0x42000000, alpha));
 
-        // 2. Real GPU Acrylic Blur of the screen behind the card (respects Hud.AcrylicBlur setting)
-        boolean allowBlur = hudCfg == null || hudCfg.acrylicBlur;
+        // 2. Optional live GPU Acrylic Blur behind the card (respects Hud.AcrylicBlur setting)
+        boolean allowBlur = hudCfg != null && hudCfg.acrylicBlur;
         boolean blurred = allowBlur && KawaseBlur.drawAcrylic(graphics, x, y, w, h, radius, alpha);
 
         if (blurred) {
-            KawaseBlur.drawRoundedSolid(graphics, x, y, w, h, radius, ColorUtility.multiplyAlpha(0x5E0A0C14, alpha));
+            KawaseBlur.drawRoundedSolid(graphics, x, y, w, h, radius, ColorUtility.multiplyAlpha(0x88141622, alpha));
         } else {
-            KawaseBlur.drawRoundedSolid(graphics, x, y, w, h, radius, ColorUtility.multiplyAlpha(0xB40E121A, alpha));
+            KawaseBlur.drawRoundedSolid(graphics, x, y, w, h, radius, ColorUtility.multiplyAlpha(0xDC141622, alpha));
         }
 
-        // 3. Crisp minimalist vector outline border
+        // 3. Crisp minimalist hairline outline border
         if (hudCfg == null || hudCfg.outlines) {
-            int borderCol = hudCfg != null ? hudCfg.outlineColor : 0x24FFFFFF;
+            int borderCol = hudCfg != null ? hudCfg.outlineColor : 0x1CFFFFFF;
             KawaseBlur.drawRoundedOutline(graphics, x, y, w, h, radius, 1.0f,
                 ColorUtility.multiplyAlpha(borderCol, alpha));
         }
@@ -1917,6 +1948,199 @@ public class Render2DUtility {
         perfectScaleWinH = height;
         perfectScaleGuiScale = scale;
         return perfectScaleCache;
+    }
+
+    public static float[] getGuiUnitDeviceScale() {
+        return guiUnitDeviceScale();
+    }
+
+    public static float getEffectiveDeviceScale(GuiGraphics graphics) {
+        float[] base = guiUnitDeviceScale();
+        var pose = graphics.pose();
+        float sx = (float) Math.hypot(pose.m00, pose.m01);
+        float sy = (float) Math.hypot(pose.m10, pose.m11);
+        if (sx <= 0.01f) sx = 1f;
+        if (sy <= 0.01f) sy = 1f;
+        return Math.max(0.5f, Math.min(8f, Math.max(base[0] * sx, base[1] * sy)));
+    }
+
+    private static final Map<Integer, Identifier> PERFECT_CIRCLE_CACHE = new HashMap<>();
+    private static final Map<String, Identifier> PERFECT_KNOB_CACHE = new HashMap<>();
+    private static final Map<Integer, Identifier> PERFECT_CHECK_CACHE = new HashMap<>();
+
+    private static Identifier getPixelPerfectCircleTex(int devD) {
+        return PERFECT_CIRCLE_CACHE.computeIfAbsent(devD, d -> {
+            int pad = 2;
+            int texSize = d + pad * 2;
+            NativeImage img = new NativeImage(texSize, texSize, true);
+            float center = texSize * 0.5f;
+            float r = d * 0.5f;
+            int ss = 4;
+            float invSs = 1f / ss;
+            for (int y = 0; y < texSize; y++) {
+                for (int x = 0; x < texSize; x++) {
+                    float cov = 0f;
+                    for (int sy = 0; sy < ss; sy++) {
+                        float py = y + (sy + 0.5f) * invSs - center;
+                        for (int sx = 0; sx < ss; sx++) {
+                            float px = x + (sx + 0.5f) * invSs - center;
+                            float dist = (float) Math.sqrt(px * px + py * py) - r;
+                            if (dist <= -0.35f) cov += 1f;
+                            else if (dist < 0.35f) cov += (0.35f - dist) / 0.70f;
+                        }
+                    }
+                    int a = Math.max(0, Math.min(255, Math.round((cov / (ss * ss)) * 255f)));
+                    img.setPixel(x, y, a > 0 ? ((a << 24) | 0x00FFFFFF) : 0);
+                }
+            }
+            DynamicTexture tex = new DynamicTexture(() -> "pp_circle_" + d, img);
+            setLinearSampler(tex);
+            Identifier id = Identifier.fromNamespaceAndPath("ravex", "pp_circle_" + d);
+            MinecraftWrapper.getWrapper().getTextureManager().register(id, tex);
+            return id;
+        });
+    }
+
+    private static void blitPixelSnappedSquare(GuiGraphics graphics, Identifier tex, float cx, float cy,
+                                               float guiDrawSize, int texSize, int color) {
+        var pose = graphics.pose();
+        float[] base = guiUnitDeviceScale();
+        boolean axisAligned = pose.m00 > 0.01f && pose.m11 > 0.01f
+            && Math.abs(pose.m01) < 1e-3f && Math.abs(pose.m10) < 1e-3f;
+        if (axisAligned) {
+            float kx = pose.m00 * base[0];
+            float ky = pose.m11 * base[1];
+            float devCx = (pose.m00 * cx + pose.m20) * base[0];
+            float devCy = (pose.m11 * cy + pose.m21) * base[1];
+            int snapDevX = Math.round(devCx - texSize * 0.5f);
+            int snapDevY = Math.round(devCy - texSize * 0.5f);
+            float localX = (snapDevX / base[0] - pose.m20) / pose.m00;
+            float localY = (snapDevY / base[1] - pose.m21) / pose.m11;
+            pose.pushMatrix();
+            pose.translate(localX, localY);
+            pose.scale(1f / kx, 1f / ky);
+            graphics.blit(RenderPipelines.GUI_TEXTURED, tex, 0, 0, 0f, 0f, texSize, texSize, texSize, texSize, color);
+            pose.popMatrix();
+        } else {
+            float half = guiDrawSize * 0.5f;
+            pose.pushMatrix();
+            pose.translate(cx - half, cy - half);
+            pose.scale(guiDrawSize / texSize, guiDrawSize / texSize);
+            graphics.blit(RenderPipelines.GUI_TEXTURED, tex, 0, 0, 0f, 0f, texSize, texSize, texSize, texSize, color);
+            pose.popMatrix();
+        }
+    }
+
+    public static void drawPixelPerfectCircle(GuiGraphics graphics, float cx, float cy, float radius, int color) {
+        int a = (color >>> 24) & 0xFF;
+        if (a == 0 || radius <= 0.1f) return;
+        float effScale = getEffectiveDeviceScale(graphics);
+        int devD = Math.max(4, Math.min(128, Math.round(radius * 2f * effScale)));
+        int texSize = devD + 4;
+        Identifier tex = getPixelPerfectCircleTex(devD);
+        float drawSize = (radius * 2f) * (texSize / (float) devD);
+        blitPixelSnappedSquare(graphics, tex, cx, cy, drawSize, texSize, color);
+    }
+
+    public static void drawPixelPerfectSliderKnob(GuiGraphics graphics, float cx, float cy, float radius, int accentColor, float alpha) {
+        int alpha255 = Math.max(0, Math.min(255, Math.round(alpha * 255f)));
+        if (alpha255 == 0 || radius <= 0.5f) return;
+        float effScale = getEffectiveDeviceScale(graphics);
+        int devD = Math.max(8, Math.min(96, Math.round(radius * 2f * effScale)));
+        int texSize = devD + 4;
+        String key = "solid_" + devD;
+        Identifier tex = PERFECT_KNOB_CACHE.get(key);
+        if (tex == null) {
+            if (PERFECT_KNOB_CACHE.size() > 96) {
+                PERFECT_KNOB_CACHE.clear();
+            }
+            NativeImage img = new NativeImage(texSize, texSize, true);
+            float center = texSize * 0.5f;
+            float outerR = devD * 0.5f;
+            int ss = 4;
+            float invSs = 1f / ss;
+            for (int y = 0; y < texSize; y++) {
+                for (int x = 0; x < texSize; x++) {
+                    float aAcc = 0f;
+                    for (int sy = 0; sy < ss; sy++) {
+                        float py = y + (sy + 0.5f) * invSs - center;
+                        for (int sx = 0; sx < ss; sx++) {
+                            float px = x + (sx + 0.5f) * invSs - center;
+                            float dist = (float) Math.sqrt(px * px + py * py);
+                            float outerCov = Math.max(0f, Math.min(1f, (outerR - dist + 0.45f) / 0.90f));
+                            aAcc += outerCov;
+                        }
+                    }
+                    if (aAcc > 1e-4f) {
+                        int outA = Math.max(0, Math.min(255, Math.round((aAcc / (ss * ss)) * 255f)));
+                        img.setPixel(x, y, (outA << 24) | 0x00FFFFFF);
+                    } else {
+                        img.setPixel(x, y, 0);
+                    }
+                }
+            }
+            DynamicTexture dt = new DynamicTexture(() -> "pp_knob_" + key, img);
+            setLinearSampler(dt);
+            tex = Identifier.fromNamespaceAndPath("ravex", "pp_knob_" + key);
+            MinecraftWrapper.getWrapper().getTextureManager().register(tex, dt);
+            PERFECT_KNOB_CACHE.put(key, tex);
+        }
+        float drawSize = (radius * 2f) * (texSize / (float) devD);
+        blitPixelSnappedSquare(graphics, tex, cx, cy, drawSize, texSize, ColorUtility.withAlpha(0xFFFFFFFF, alpha255));
+    }
+
+    private static float distToSegment(float px, float py, float ax, float ay, float bx, float by) {
+        float dx = bx - ax;
+        float dy = by - ay;
+        float lenSq = dx * dx + dy * dy;
+        float t = lenSq < 1e-5f ? 0f : Math.max(0f, Math.min(1f, ((px - ax) * dx + (py - ay) * dy) / lenSq));
+        float ex = px - (ax + t * dx);
+        float ey = py - (ay + t * dy);
+        return (float) Math.sqrt(ex * ex + ey * ey);
+    }
+
+    private static Identifier getPixelPerfectCheckTex(int devSize) {
+        return PERFECT_CHECK_CACHE.computeIfAbsent(devSize, s -> {
+            NativeImage img = new NativeImage(s, s, true);
+            float ax = s * 0.20f, ay = s * 0.53f;
+            float bx = s * 0.42f, by = s * 0.74f;
+            float cx = s * 0.81f, cy = s * 0.28f;
+            float halfW = Math.max(0.95f, s * 0.095f);
+            int ss = 4;
+            float invSs = 1f / ss;
+            for (int y = 0; y < s; y++) {
+                for (int x = 0; x < s; x++) {
+                    float cov = 0f;
+                    for (int sy = 0; sy < ss; sy++) {
+                        float py = y + (sy + 0.5f) * invSs;
+                        for (int sx = 0; sx < ss; sx++) {
+                            float px = x + (sx + 0.5f) * invSs;
+                            float d1 = distToSegment(px, py, ax, ay, bx, by);
+                            float d2 = distToSegment(px, py, bx, by, cx, cy);
+                            float dist = Math.min(d1, d2) - halfW;
+                            if (dist <= -0.5f) cov += 1f;
+                            else if (dist < 0.5f) cov += (0.5f - dist);
+                        }
+                    }
+                    int alpha = Math.max(0, Math.min(255, Math.round((cov / (ss * ss)) * 255f)));
+                    img.setPixel(x, y, alpha > 0 ? ((alpha << 24) | 0x00FFFFFF) : 0);
+                }
+            }
+            DynamicTexture tex = new DynamicTexture(() -> "pp_check_" + s, img);
+            setLinearSampler(tex);
+            Identifier id = Identifier.fromNamespaceAndPath("ravex", "pp_check_" + s);
+            MinecraftWrapper.getWrapper().getTextureManager().register(id, tex);
+            return id;
+        });
+    }
+
+    public static void drawPixelPerfectCheckmark(GuiGraphics graphics, float cx, float cy, float size, int color) {
+        int a = (color >>> 24) & 0xFF;
+        if (a == 0 || size <= 1f) return;
+        float effScale = getEffectiveDeviceScale(graphics);
+        int devSize = Math.max(8, Math.min(96, Math.round(size * effScale)));
+        Identifier tex = getPixelPerfectCheckTex(devSize);
+        blitPixelSnappedSquare(graphics, tex, cx, cy, size, devSize, color);
     }
 
     private static PixelPerfectSnap snapPixelPerfect(GuiGraphics graphics, int x, int y, int width, int height,

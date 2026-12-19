@@ -7,11 +7,11 @@ public class ClickGui {
     @Parameter(name = "Background")
     public boolean drawBackground = true;
     @Parameter(name = "AcrylicBlur")
-    public boolean acrylicBlur = true;
+    public boolean acrylicBlur = false;
 
     public static boolean isAcrylicBlurEnabled() {
         ClickGui cg = ravex.manager.ModuleManager.get(ClickGui.class);
-        return cg == null || cg.acrylicBlur;
+        return cg != null && cg.acrylicBlur;
     }
     @Parameter(name = "ColorMode", modes = {"Static", "Fade", "Rainbow", "DoubleColor"})
     public String colorMode = "Static";
@@ -22,27 +22,23 @@ public class ClickGui {
     @Parameter(name = "Color2", color = true, visible = "colorMode=DoubleColor")
     public int color2 = 0xFFE63946;
     @Parameter(name = "BgOpacity", min = 0, max = 200, step = 1)
-    public double backgroundOpacity = 40;
+    public double backgroundOpacity = 68;
     @Parameter(name = "PanelOpacity", min = 0, max = 255, step = 1)
-    public double panelOpacity = 70;
+    public double panelOpacity = 228;
     @Parameter(name = "ButtonOpacity", min = 0, max = 255, step = 1)
-    public double buttonOpacity = 35;
-    @Parameter(name = "Switchless")
-    public boolean switchless = false;
+    public double buttonOpacity = 22;
     @Parameter(name = "Outlines")
     public boolean outlines = true;
     @Parameter(name = "OutlineColor", color = true, visible = "outlines")
-    public int outlineColor = 0xFF40A9F8;
-    @Parameter(name = "ButtonOutlines")
-    public boolean buttonOutlines = true;
-    @Parameter(name = "ButtonHeight", min = 8, max = 30, step = 1)
-    public double buttonHeight = 18;
-    @Parameter(name = "PanelWidth", min = 70, max = 300, step = 5)
-    public double panelWidth = 130;
-    @Parameter(name = "CornerRadius", min = 4, max = 24, step = 1)
-    public double cornerRadius = 12;
+    public int outlineColor = 0x1AFFFFFF;
+    @Parameter(name = "ButtonHeight", min = 12, max = 30, step = 1)
+    public double buttonHeight = 19;
+    @Parameter(name = "PanelWidth", min = 85, max = 300, step = 5)
+    public double panelWidth = 124;
+    @Parameter(name = "CornerRadius", min = 4, max = 20, step = 1)
+    public double cornerRadius = 8;
     @Parameter(name = "ModuleCounter")
-    public boolean moduleCounter = true;
+    public boolean moduleCounter = false;
     @Parameter(name = "ShowImage")
     public boolean companionImage = false;
     @Parameter(name = "ImageType", modes = {"Femboy", "Wypher1", "Boykgun", "Cutie", "Kiss", "Laying", "Licking", "Pillow", "Cutieeee", "Cutiemonster", "Furik", "Godofcoding", "Terrydavis"}, visible = "companionImage")

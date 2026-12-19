@@ -100,11 +100,17 @@ public class MixinLivingEntityRenderer {
                 }
             }
         }
-        // autoMend: throw visible on own body
+        // autoMend, scaffold & packetMine: visible head pitch in third-person without moving camera
         if (entity == ravex.utility.player.PlayerUtility.getPlayer()) {
             float mendPitch = ravex.modules.player.AutoMend.visiblePitch;
             if (!Float.isNaN(mendPitch)) {
                 state.xRot = mendPitch;
+            } else if (Modules.enabled(ravex.modules.world.Scaffold.class)
+                    && ravex.modules.world.Scaffold.silentRotation.hasRotation) {
+                state.xRot = ravex.modules.world.Scaffold.silentRotation.pitch;
+            } else if (Modules.enabled(ravex.modules.player.PacketMine.class)
+                    && ravex.modules.player.PacketMine.silentRotation.hasRotation) {
+                state.xRot = ravex.modules.player.PacketMine.silentRotation.pitch;
             }
         }
         if (!Modules.enabled(ravex.modules.player.AntiAim.class)) return;

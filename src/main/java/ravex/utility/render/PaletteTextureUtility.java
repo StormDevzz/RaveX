@@ -14,6 +14,10 @@ public final class PaletteTextureUtility {
     private static NativeImage hueImage;
     private static DynamicTexture hueTexture;
 
+    private static Identifier verticalHueId;
+    private static NativeImage verticalHueImage;
+    private static DynamicTexture verticalHueTexture;
+
     private static Identifier svId;
     private static NativeImage svImage;
     private static DynamicTexture svTexture;
@@ -39,6 +43,20 @@ public final class PaletteTextureUtility {
             MinecraftWrapper.getWrapper().getTextureManager().register(hueId, hueTexture);
         }
         return hueId;
+    }
+
+    public static Identifier getVerticalHueGradient() {
+        if (verticalHueTexture == null) {
+            verticalHueImage = new NativeImage(1, SIZE, false);
+            for (int y = 0; y < SIZE; y++) {
+                verticalHueImage.setPixel(0, y, Color.HSBtoRGB(y / (float) (SIZE - 1), 1.0f, 1.0f));
+            }
+            verticalHueTexture = new DynamicTexture(() -> "palette_hue_v", verticalHueImage);
+            Render2DUtility.setLinearSampler(verticalHueTexture);
+            verticalHueId = Identifier.fromNamespaceAndPath("ravex", "palette_hue_v");
+            MinecraftWrapper.getWrapper().getTextureManager().register(verticalHueId, verticalHueTexture);
+        }
+        return verticalHueId;
     }
 
     public static Identifier getSvGradient(float hue) {

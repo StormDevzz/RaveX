@@ -27,6 +27,9 @@ public abstract class MixinNoSlowDown {
             cir.setReturnValue(false);
             return;
         }
+        if ("GrimSlow".equals(mode)) {
+            return;
+        }
         if ("GrimV3".equals(mode)) {
             if (ns.isInGrace()) return;
             cir.setReturnValue(false);
@@ -57,6 +60,9 @@ public abstract class MixinNoSlowDown {
             return true;
         }
         if ("GrimAlternative".equals(mode)) return ns.isSlowPhase();
+        if ("GrimSlow".equals(mode)) {
+            return isUsingItem;
+        }
         if ("GrimV3".equals(mode)) return false;
         /*
         if ("ReallyWorld".equals(mode)) {
@@ -65,6 +71,17 @@ public abstract class MixinNoSlowDown {
         }
         */
         return false;
+    }
+
+    @ModifyExpressionValue(method = "modifyInput", at = @At(value = "INVOKE", target = "Lnet/minecraft/client/player/LocalPlayer;itemUseSpeedMultiplier()F"))
+    private float modifyItemUseSpeedMultiplier(float original) {
+        NoSlow ns = Modules.get(NoSlow.class);
+        if (!Modules.enabled(NoSlow.class) || !ns.items) return original;
+        if ("GrimSlow".equals(ns.mode)) {
+            if (ns.isGrimSlowVanillaTick()) return original;
+            return Math.max(original, ns.getGrimSlowSpeed());
+        }
+        return original;
     }
 
     @Inject(method = "isMovingSlowly", at = @At("HEAD"), cancellable = true)

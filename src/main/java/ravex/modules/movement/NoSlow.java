@@ -9,7 +9,7 @@ import ravex.mcwrapper.MinecraftWrapper;
 import ravex.modules.Modules;
 @Module(name = "NoSlow", category = "Movement")
 public class NoSlow {
-    @Parameter(name = "Mode", modes = {"Vanilla", "NCP", "Grim", "GrimStrict", "Matrix", "GrimAlternative", "GrimV3", "FunSky", "ReallyWorld"})
+    @Parameter(name = "Mode", modes = {"Vanilla", "NCP", "Grim", "GrimStrict", "GrimSlow", "Matrix", "GrimAlternative", "GrimV3", "FunSky", "ReallyWorld"})
     public String mode = "Grim";
     @Parameter(name = "Items")
     public boolean items = true;
@@ -19,6 +19,8 @@ public class NoSlow {
     public boolean sneaking = true;
     @Parameter(name = "Ice")
     public boolean ice = false;
+    @Parameter(name = "GrimSlowSpeed", min = 0.20, max = 0.45, step = 0.01, visible = "mode=GrimSlow")
+    public double grimSlowSpeed = 0.24;
     @Parameter(name = "FunSkyInterval", min = 1.0, max = 20.0, step = 1.0, visible = "mode=FunSky")
     public double funSkyInterval = 4.0;
     @Parameter(name = "AltInterval", min = 2.0, max = 20.0, step = 1.0, visible = "mode=GrimAlternative")
@@ -61,6 +63,7 @@ public class NoSlow {
     private boolean altSlowPhase = false;
     private int v3Ticks = 0;
     private int funSkyTicks = 0;
+    private int grimSlowTicks = 0;
     // private int rwTicks = 0;
 
     @Subscribe
@@ -130,6 +133,15 @@ public class NoSlow {
             return;
         }
 
+        if ("GrimSlow".equals(modeVal)) {
+            if (!PlayerUtility.isUsingItem(player)) {
+                grimSlowTicks = 0;
+                return;
+            }
+            grimSlowTicks++;
+            return;
+        }
+
         if ("GrimV3".equals(modeVal)) {
             if (!PlayerUtility.isUsingItem(player)) {
                 v3Ticks = 0;
@@ -193,6 +205,19 @@ public class NoSlow {
 
     public float getV3Strafe() {
         return (float) v3Strafe;
+    }
+
+    public boolean isGrimSlowActive() {
+        return Modules.enabled(NoSlow.class) && "GrimSlow".equals(mode);
+    }
+
+    public boolean isGrimSlowVanillaTick() {
+        if (!"GrimSlow".equals(mode)) return false;
+        return grimSlowTicks <= 3 || grimSlowTicks % 2 == 0;
+    }
+
+    public float getGrimSlowSpeed() {
+        return (float) grimSlowSpeed;
     }
 
     public boolean isV3Active() {

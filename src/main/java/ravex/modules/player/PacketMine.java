@@ -31,7 +31,7 @@ public class PacketMine {
     public int color = 0xFF40A9F8;
     @Parameter(name = "DoubleMine")
     public boolean doubleMine = false;
-    @Parameter(name = "MaxBlocks", min = 2, max = 10, step = 1)
+    @Parameter(name = "MaxBlocks", min = 2, max = 10, step = 1, visible = "doubleMine")
     public double maxBlocks = 2;
     @Parameter(name = "Raycast")
     public boolean raycast = false;
@@ -79,9 +79,11 @@ public class PacketMine {
         altSwapped = false;
         needRestore = false;
         attackWasDown = false;
+        silentRotation.hasRotation = false;
     }
 
     public void onDisable() {
+        silentRotation.hasRotation = false;
         var mc = MinecraftWrapper.getWrapper();
         if (mc.getPlayer() != null && mc.getGameMode() != null) {
             mc.getGameMode().stopDestroyBlock();
@@ -448,13 +450,13 @@ public class PacketMine {
         needRestore = false;
     }
     private void rotateTo(MinecraftWrapper mc, net.minecraft.core.BlockPos pos) {
-        // vanilla also turns the local model
-        float[] angles = RotationUtility.anglesTo(mc.getPlayer().getEyePosition(), PhysicUtility.centerOf(pos));
+        var player = mc.getPlayer();
+        if (player == null) return;
+        float[] angles = RotationUtility.anglesTo(player.getEyePosition(), PhysicUtility.centerOf(pos));
         silentRotation.set(angles[0], angles[1]);
-        if (rotate.equals("Vanilla")) {
-            mc.getPlayer().setYRot(angles[0]);
-            mc.getPlayer().setXRot(angles[1]);
-        }
+        // Keep first-person camera free, only show head/body rotation in third-person
+        player.yHeadRot = angles[0];
+        player.yBodyRot = angles[0];
     }
     private boolean checkVisibility(MinecraftWrapper mc, net.minecraft.core.BlockPos pos) {
         if (!raycast || mc.getPlayer() == null || mc.getLevel() == null) return true;

@@ -6,6 +6,7 @@ import org.spongepowered.asm.mixin.Shadow;
 import org.spongepowered.asm.mixin.injection.At;
 import org.spongepowered.asm.mixin.injection.Inject;
 import org.spongepowered.asm.mixin.injection.callback.CallbackInfo;
+import org.spongepowered.asm.mixin.injection.callback.CallbackInfoReturnable;
 import ravex.modules.render.NoRender;
 import ravex.modules.combat.AutoCrystal;
 import ravex.modules.combat.Trap;
@@ -13,7 +14,6 @@ import ravex.modules.combat.SelfTrap;
 import ravex.modules.combat.BasePlace;
 import ravex.modules.combat.AnchorAura;
 import ravex.modules.combat.KillAura;
-import ravex.modules.combat.ShieldFucker;
 import ravex.modules.combat.AutoCart;
 import ravex.modules.combat.Breaker;
 import ravex.modules.player.PacketMine;
@@ -109,11 +109,11 @@ public class MixinLocalPlayer {
             ravexSavedPitch = player.getXRot();
             player.setYRot(Scaffold.silentRotation.yaw);
             player.setXRot(Scaffold.silentRotation.pitch);
-        } else if (Modules.enabled(ShieldFucker.class) && Modules.get(ShieldFucker.class).rotate.equals("Silent") && ShieldFucker.hasSilentRotations()) {
+        } else if (Modules.enabled(PacketMine.class) && PacketMine.silentRotation.hasRotation) {
             ravexSavedYaw = player.getYRot();
             ravexSavedPitch = player.getXRot();
-            player.setYRot(ShieldFucker.silentRotation.yaw);
-            player.setXRot(ShieldFucker.silentRotation.pitch);
+            player.setYRot(PacketMine.silentRotation.yaw);
+            player.setXRot(PacketMine.silentRotation.pitch);
         } else if (Modules.enabled(NoFall.class) && NoFall.hasSilentRotations()) {
             ravexSavedYaw = player.getYRot();
             ravexSavedPitch = player.getXRot();
@@ -140,6 +140,13 @@ public class MixinLocalPlayer {
         LocalPlayer player = (LocalPlayer) (Object) this;
         player.setYRot(ravexSavedYaw);
         player.setXRot(ravexSavedPitch);
+    }
+
+    @Inject(method = "canStartSprinting", at = @At("HEAD"), cancellable = true)
+    private void onCanStartSprinting(CallbackInfoReturnable<Boolean> cir) {
+        if (KillAura.shouldBlockSprint() || Scaffold.shouldBlockSprint()) {
+            cir.setReturnValue(false);
+        }
     }
 
     @Inject(method = "crit", at = @At("HEAD"))

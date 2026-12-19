@@ -6,8 +6,8 @@ import net.minecraft.resources.Identifier;
 
 public class HudRendererUtility {
 
-    private static final int ICON_SIZE = 10;
-    private static final int RADIUS = 6;
+    private static final int ICON_SIZE = 9;
+    private static final int RADIUS = 4;
 
     public static void drawBackground(GuiGraphics g, int x, int y, int w, int h) {
         drawBackground(g, x, y, w, h, 1f);
@@ -20,7 +20,7 @@ public class HudRendererUtility {
 
     public static void drawIcon(GuiGraphics g, Identifier icon, int x, int y, int tintColor) {
         if (icon == null) return;
-        g.blit(RenderPipelines.GUI_TEXTURED, icon, x, y, 0f, 0f, ICON_SIZE, ICON_SIZE, ICON_SIZE, ICON_SIZE, tintColor);
+        TextureLoaderUtility.drawCrispHudIcon(g, icon, x, y, ICON_SIZE, tintColor);
     }
 
     public static int getIconSize() {

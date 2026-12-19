@@ -14,6 +14,8 @@ public class NoPush {
     public boolean items = true;
     @Parameter(name = "Liquid")
     public boolean liquid = false;
+    @Parameter(name = "FishingRod")
+    public boolean fishingRod = true;
 
     public boolean shouldCancelPush(net.minecraft.world.entity.Entity self, net.minecraft.world.entity.Entity other) {
         if (!Modules.enabled(NoPush.class)) return false;

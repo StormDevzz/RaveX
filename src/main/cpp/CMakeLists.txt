@@ -73,7 +73,7 @@ add_subdirectory(hooks/pearltarget)
 add_subdirectory(hooks/antipearl)
 add_subdirectory(hooks/bedbomb)
 # add_subdirectory(hooks/ecfarmer)  # unused: natives never called
-add_subdirectory(hooks/shieldfucker)
+
 # add_subdirectory(hooks/noghostblocks)  # теперь на джаве и переименован в GhostBlocks
 # add_subdirectory(hooks/portalbuild)  # теперь на джаве и переименован в AutoPortal
 # add_subdirectory(hooks/chunkexploit)  # unused: analyzer ported to java

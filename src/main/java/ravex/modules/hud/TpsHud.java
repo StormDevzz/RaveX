@@ -27,11 +27,11 @@ public class TpsHud extends ravex.modules.Module {
     private float smoothedTPS = 20.0f;
 
     public TpsHud() {
-        super("TpsHud", 10, 50, 60, 26);
-        setX(10);
-        setY(50);
-        setWidth(60);
-        setHeight(26);
+        super("TpsHud", 166, 25, 62, 16);
+        setX(166);
+        setY(25);
+        setWidth(62);
+        setHeight(16);
     }
 
     public void render(GuiGraphics graphics, float partialTicks) {
@@ -47,19 +47,20 @@ public class TpsHud extends ravex.modules.Module {
         int bx = getX(), by = getY();
         int col = this.color;
         boolean shadow = this.shadow;
-        String text = String.format("%.1f", smoothedTPS);
-        int tw = FontRenderUtility.getStringWidth(text);
-        String label = "TPS";
-        int lw = FontRenderUtility.getStringWidth(label);
-        int pw = 4 + Math.max(tw, lw) + 4 + IS + 4;
-        int ph = 26;
+        String text = String.format("%.0f", smoothedTPS);
+        String label = " Ticks";
+        int tw = HudRendererUtility.textWidth(text) + HudRendererUtility.textWidth(label);
+        int pw = 5 + IS + 4 + tw + 6;
+        int ph = 16;
         setWidth(pw);
         setHeight(ph);
         HudRendererUtility.drawBackground(graphics, bx, by, pw, ph);
-        int cx = bx + 4;
-        FontRenderUtility.drawString(graphics, text, cx, by + 4, col, shadow);
-        FontRenderUtility.drawString(graphics, label, cx, by + 16, 0xFF8080A0, false);
-        HudRendererUtility.drawIcon(graphics, ICON, bx + pw - 4 - IS, by + (ph - IS) / 2, ColorUtility.getActiveColor());
+        HudRendererUtility.drawIcon(graphics, ICON, bx + 5, by + (ph - IS) / 2, ColorUtility.getActiveColor());
+        int cx = bx + 5 + IS + 4;
+        int ty = by + (ph - HudRendererUtility.fontHeight()) / 2;
+        HudRendererUtility.drawText(graphics, text, cx, ty, col, shadow);
+        cx += HudRendererUtility.textWidth(text);
+        HudRendererUtility.drawText(graphics, label, cx, ty, 0xFF9EA6BE, false);
     }
 
     private void updateTPS(MinecraftWrapper mc) {

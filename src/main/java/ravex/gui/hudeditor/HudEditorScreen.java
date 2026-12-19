@@ -70,10 +70,6 @@ public class HudEditorScreen extends Screen {
     public void renderBackground(GuiGraphics graphics, int mouseX, int mouseY, float partialTicks) {
         if (MinecraftWrapper.getWrapper().getLevel() == null) {
             this.renderPanorama(graphics, partialTicks);
-        } else if (!Hud.isAcrylicBlurEnabled() && ModuleManager.get(Hud.class).editorBackground) {
-            try {
-                this.renderBlurredBackground(graphics);
-            } catch (IllegalStateException ignored) {}
         }
     }
 
@@ -206,7 +202,7 @@ public class HudEditorScreen extends Screen {
             FontRenderUtility.drawString(graphics, tag, tagX, tagY, textCol, false);
         }
 
-        if (Hud.isAcrylicBlurEnabled()) {
+        if (HudPanel.isEditorAcrylicEnabled()) {
             KawaseBlur.requestMenuBackdropCapture(graphics);
         }
 
@@ -227,7 +223,7 @@ public class HudEditorScreen extends Screen {
         int hintW = hw + 16;
         int hintH = 13;
         int hintR = 5;
-        boolean hintBlurred = Hud.isAcrylicBlurEnabled()
+        boolean hintBlurred = HudPanel.isEditorAcrylicEnabled()
             && KawaseBlur.drawAcrylic(graphics, hintX, hintY, hintW, hintH, hintR, animAlpha);
         KawaseBlur.drawRoundedSolid(graphics, hintX, hintY, hintW, hintH, hintR,
             ColorUtility.applyAlpha(hintBlurred ? 0x68080A12 : 0xA8080A12, animAlpha));
@@ -321,11 +317,10 @@ public class HudEditorScreen extends Screen {
         if (closing) return true;
         int px = panel.getX(), py = panel.getY();
         int pw = HudPanel.PANEL_W;
-        int tpy = panel.getY();
-        boolean overPanel = mouseX >= px && mouseX <= px + pw && mouseY >= tpy;
+        int ph = panel.getPanelHeight();
+        boolean overPanel = mouseX >= px && mouseX <= px + pw && mouseY >= py && mouseY <= py + ph;
         if (overPanel) {
-            if (verticalAmount < 0) panel.scroll(-1, panel.getEntryCount());
-            else if (verticalAmount > 0) panel.scroll(1, panel.getEntryCount());
+            panel.scrollPixels(verticalAmount);
             return true;
         }
         for (Module hm : ModuleManager.INSTANCE.getHudModules()) {
@@ -517,7 +512,7 @@ public class HudEditorScreen extends Screen {
         if (dy < 0) dy = 2;
 
         float animAlpha = alpha / 255f;
-        ClickGUI.drawDescriptionBackground(graphics, dx, dy, tw, th, animAlpha, Hud.isAcrylicBlurEnabled());
+        ClickGUI.drawDescriptionBackground(graphics, dx, dy, tw, th, animAlpha, HudPanel.isEditorAcrylicEnabled());
 
         int ly = dy + padY;
         int textColor = ClickGUI.getDescriptionTextColor(desc, (int) (alpha * 0.9f));

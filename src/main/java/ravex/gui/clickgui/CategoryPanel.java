@@ -69,10 +69,9 @@ public class CategoryPanel {
     public boolean isCustomPosition() { return customPosition; }
     public void setCustomPosition(boolean customPosition) { this.customPosition = customPosition; }
 
-    // header keeps the first row clear of the rounded top corners
+    // clean centered header spacing matching the dark slate card layout
     private int headerHeight() {
-        int wantedR = (int) ModuleManager.get(ClickGui.class).cornerRadius;
-        return Math.max(22, wantedR + 10);
+        return 26;
     }
 
     public void resetExpansion() {
@@ -190,7 +189,7 @@ public class CategoryPanel {
         int listTop = iy + headerH;
         int totalH = getCurrentHeight(searchQuery);
         if (totalH <= 0) totalH = headerH;
-        int maxPanelHeight = (int)(MinecraftWrapper.getWrapper().getWindow().getGuiScaledHeight() * 0.75f);
+        int maxPanelHeight = (int)(MinecraftWrapper.getWrapper().getWindow().getGuiScaledHeight() * 0.70f);
         int viewportH = Math.min(totalH, maxPanelHeight);
         int panelBot = iy + viewportH;
 
@@ -210,17 +209,18 @@ public class CategoryPanel {
         if (scrollOffset < -maxScroll) scrollOffset = -maxScroll;
 
         int panelH = panelBot - iy;
-        // bottom padding keeps rows out of the rounded bottom corners
+        // bottom padding keeps rows cleanly inset above the rounded bottom corners
         int wantedR = (int) ModuleManager.get(ClickGui.class).cornerRadius;
-        int targetPanelDrawH = panelH + Math.max(6, wantedR);
+        int bottomPad = 6;
+        int targetPanelDrawH = panelH + bottomPad;
         if (smoothPanelDrawH < 0f) {
             smoothPanelDrawH = targetPanelDrawH;
         } else {
             smoothPanelDrawH += (targetPanelDrawH - smoothPanelDrawH) * (1f - (float) Math.exp(-dragDt * 18f));
             if (Math.abs(targetPanelDrawH - smoothPanelDrawH) < 0.4f) smoothPanelDrawH = targetPanelDrawH;
         }
-        int panelDrawH = Math.max(headerH + 4, Math.round(smoothPanelDrawH));
-        int drawPanelBot = Math.max(listTop, iy + panelDrawH - Math.max(6, wantedR));
+        int panelDrawH = Math.max(headerH + bottomPad, Math.round(smoothPanelDrawH));
+        int drawPanelBot = Math.max(listTop, iy + panelDrawH - bottomPad);
         int r = Math.min(wantedR, panelDrawH / 2);
 
         boolean panelAnimating = panelAlpha < 0.995f;
@@ -236,17 +236,24 @@ public class CategoryPanel {
             pose.translate(-pCx, -pCy);
         }
 
+        // Subtle outer drop shadow for clean floating depth
+        Render2DUtility.drawNineSliceShadow(graphics, ix, iy, width, panelDrawH, r, 6,
+            ColorUtility.withAlpha(0x000000, Math.round(75 * panelAlpha)));
+
         int pAlpha = (int) ModuleManager.get(ClickGui.class).panelOpacity;
         boolean blurred = ClickGui.isAcrylicBlurEnabled()
             && ravex.utility.render.KawaseBlur.drawAcrylic(graphics, ix, iy, width, panelDrawH, r, panelAlpha);
-        int tintAlpha = Math.round((blurred ? Math.max(58, Math.round(pAlpha * 0.64f)) : pAlpha) * panelAlpha);
-        int bodyColor = ColorUtility.withAlpha(ColorUtility.PANEL_BODY_END, tintAlpha);
+        int tintAlpha = Math.round((blurred ? Math.max(92, Math.round(pAlpha * 0.58f)) : Math.max(140, pAlpha)) * panelAlpha);
+        int bodyColor = ColorUtility.withAlpha(0x141622, tintAlpha);
         ravex.utility.render.KawaseBlur.drawRoundedSolid(graphics, ix, iy, width, panelDrawH, r, bodyColor);
+
         if (ModuleManager.get(ClickGui.class).outlines) {
             int outCol = ModuleManager.get(ClickGui.class).outlineColor;
             int outA = Math.round(((outCol >>> 24) & 0xFF) * panelAlpha);
-            ravex.utility.render.KawaseBlur.drawRoundedOutline(graphics, ix, iy, width, panelDrawH, r, 1.0f,
-                ColorUtility.withAlpha(outCol, outA));
+            if (outA > 2) {
+                ravex.utility.render.KawaseBlur.drawRoundedOutline(graphics, ix, iy, width, panelDrawH, r, 1.0f,
+                    ColorUtility.withAlpha(outCol, outA));
+            }
         }
 
         float dragTarget = dragging ? 1f : 0f;
@@ -255,28 +262,21 @@ public class CategoryPanel {
         if (Math.abs(dragTarget - dragGlow) < 0.005f) dragGlow = dragTarget;
         if (dragGlow > 0.005f) {
             float eased = dragGlow * dragGlow * (3f - 2f * dragGlow) * panelAlpha;
-            int haloAlpha = Math.round(52 * eased);
-            int coreAlpha = Math.round(230 * eased);
-            ravex.utility.render.KawaseBlur.drawRoundedOutline(graphics, ix - 2, iy - 2, width + 4, panelDrawH + 4, r + 2, 1.8f, ColorUtility.setAlpha(0xFFFFFF, haloAlpha));
-            ravex.utility.render.KawaseBlur.drawRoundedOutline(graphics, ix - 1, iy - 1, width + 2, panelDrawH + 2, r + 1, 1.5f, ColorUtility.setAlpha(0xFFFFFF, coreAlpha));
+            ravex.utility.render.KawaseBlur.drawRoundedOutline(graphics, ix - 1, iy - 1, width + 2, panelDrawH + 2, r + 1, 1.25f,
+                ColorUtility.withAlpha(activeColor, Math.round(165 * eased)));
         }
 
-        Identifier catTexWhite = ravex.utility.render.TextureLoaderUtility.getCategoryTextureWhite(category);
-        if (catTexWhite != null && panelAlpha > 0.05f) {
-            int iconSize = 14;
-            int iconX = ix + 5;
-            int iconY = iy + 2;
-            int iconCol = ColorUtility.withAlpha(0xFFFFFFFF, Math.round(255 * panelAlpha));
-            graphics.blit(net.minecraft.client.renderer.RenderPipelines.GUI_TEXTURED, catTexWhite,
-                iconX, iconY, 0f, 0f, iconSize, iconSize, iconSize, iconSize, iconCol);
-        }
-
+        // Category header with crisp 1:1 device-pixel neutral white icon and non-overlapping counter layout
         String header = ravex.utility.misc.LanguageUtility.categoryName(category);
-        int headerY = iy + (18 - FontRenderUtility.getFontHeight()) / 2 + 1;
-        FontRenderUtility.drawString(graphics, header,
-            ix + 23, headerY, ColorUtility.withAlpha(0xFFFFFFFF, Math.round(255 * panelAlpha)), true);
+        int headerY = iy + (headerH - 2 - FontRenderUtility.getFontHeight()) / 2 + 1;
+        int iconSize = 12;
+        int iconY = iy + (headerH - 2 - iconSize) / 2;
+        int iconCol = ColorUtility.withAlpha(0xFFFFFFFF, Math.round(255 * panelAlpha));
 
-        if (ModuleManager.get(ClickGui.class).moduleCounter) {
+        boolean showCounter = ModuleManager.get(ClickGui.class).moduleCounter;
+        int counterReserve = 0;
+
+        if (showCounter) {
             int enabled = 0;
             for (ModuleButton b : visible) {
                 if (b.getModule().getEnabled()) enabled++;
@@ -318,18 +318,21 @@ public class CategoryPanel {
 
             int pad = 4;
             int badgeW = Math.round(smoothBadgeWidth) + pad * 2;
-            int badgeX = ix + width - badgeW - 8;
-            int badgeY = iy + 4;
-            int badgeH = 14;
-            Render2DUtility.drawRound(graphics, badgeX, badgeY, badgeW, badgeH, 4, ColorUtility.withAlpha(0x000000, Math.round(0x22 * panelAlpha)));
+            int badgeX = ix + width - badgeW - 6;
+            int badgeY = iy + (headerH - 2 - 13) / 2;
+            int badgeH = 13;
+            counterReserve = badgeW + 10;
+
+            ravex.utility.render.KawaseBlur.drawRoundedSolid(graphics, badgeX, badgeY, badgeW, badgeH, 4,
+                ColorUtility.withAlpha(0xFFFFFF, Math.round(14 * panelAlpha)));
 
             Render2DUtility.pushScissor(graphics, badgeX, badgeY, badgeW, badgeH);
             int baseY = badgeY + (badgeH - FontRenderUtility.getFontHeight()) / 2 + 1;
-            int color = ColorUtility.withAlpha(enabled == total ? 0xFFA0E0A0 : 0xFFE0E0E0, Math.round(255 * panelAlpha));
+            int color = ColorUtility.withAlpha(enabled == total ? 0xFFA0E0A0 : 0xFFB8C0D8, Math.round(255 * panelAlpha));
 
             int numX = badgeX + pad;
             int totalX = numX + Math.round(targetNumW);
-            FontRenderUtility.drawString(graphics, totalPart, totalX, baseY, color, true);
+            FontRenderUtility.drawString(graphics, totalPart, totalX, baseY, color, false);
 
             if (countTransitionProgress < 1.0f && !curEnabledStr.equals(oldEnabledStr)) {
                 float slideDist = badgeH * 0.85f;
@@ -337,17 +340,49 @@ public class CategoryPanel {
                 float newY = countDirectionUp ? (baseY + (1.0f - eased) * slideDist) : (baseY - (1.0f - eased) * slideDist);
                 int oldAlpha = (int) ((1.0f - eased) * 255 * panelAlpha);
                 int newAlpha = (int) (eased * 255 * panelAlpha);
-                FontRenderUtility.drawString(graphics, oldEnabledStr, numX, (int) oldY, ColorUtility.withAlpha(color, oldAlpha), true);
-                FontRenderUtility.drawString(graphics, curEnabledStr, numX, (int) newY, ColorUtility.withAlpha(color, newAlpha), true);
+                FontRenderUtility.drawString(graphics, oldEnabledStr, numX, (int) oldY, ColorUtility.withAlpha(color, oldAlpha), false);
+                FontRenderUtility.drawString(graphics, curEnabledStr, numX, (int) newY, ColorUtility.withAlpha(color, newAlpha), false);
             } else {
-                FontRenderUtility.drawString(graphics, curEnabledStr, numX, baseY, color, true);
+                FontRenderUtility.drawString(graphics, curEnabledStr, numX, baseY, color, false);
             }
             Render2DUtility.popScissor(graphics);
         }
 
-        // clip list to the panel body, rows never draw outside
-        int clipH = Math.max(1, drawPanelBot - listTop + 8);
-        Render2DUtility.pushScissor(graphics, ix, listTop - 2, width, clipH);
+        int titleCol = ColorUtility.withAlpha(0xFFF2F5FF, Math.round(255 * panelAlpha));
+        int headerW = FontRenderUtility.getStringWidth(header);
+        if (showCounter) {
+            int iconX = ix + 7;
+            int textX = iconX + iconSize + 5;
+            int maxTitleW = Math.max(20, width - (textX - ix) - counterReserve);
+            if (panelAlpha > 0.05f) {
+                ravex.utility.render.TextureLoaderUtility.drawCrispCategoryIcon(
+                    graphics, category, iconX, iconY, iconSize, iconCol);
+            }
+            if (headerW > maxTitleW) {
+                FontRenderUtility.FontType ft = FontRenderUtility.getCurrentFontType();
+                FontRenderUtility.FitText fit = FontRenderUtility.fitText(ft, header, maxTitleW);
+                FontRenderUtility.drawScaled(graphics, ft, fit.text, textX, headerY, fit.scale, titleCol, false);
+            } else {
+                FontRenderUtility.drawString(graphics, header, textX, headerY, titleCol, false);
+            }
+        } else {
+            int groupW = iconSize + 5 + headerW;
+            int startX = ix + Math.max(6, (width - groupW) / 2);
+            if (panelAlpha > 0.05f) {
+                ravex.utility.render.TextureLoaderUtility.drawCrispCategoryIcon(
+                    graphics, category, startX, iconY, iconSize, iconCol);
+            }
+            startX += iconSize + 5;
+            FontRenderUtility.drawString(graphics, header, startX, headerY, titleCol, false);
+        }
+
+        // Subtle divider below header
+        graphics.fill(ix + 6, iy + headerH - 2, ix + width - 6, iy + headerH - 1,
+            ColorUtility.withAlpha(0xFFFFFF, Math.round(16 * panelAlpha)));
+
+        // clip list cleanly inside the panel body so rows never overflow the rounded bottom
+        int clipH = Math.max(1, drawPanelBot - listTop + 2);
+        Render2DUtility.pushScissor(graphics, ix + 1, listTop, width - 2, clipH);
         int[] renderYOut = { listTop + (int) Math.round(scrollOffset) };
         int cullTop = listTop - 8;
         int cullBot = drawPanelBot + 8;
@@ -401,7 +436,7 @@ public class CategoryPanel {
         int iy = (int) y;
         int width = (int) ModuleManager.get(ClickGui.class).panelWidth;
 
-        if (button == 0 && mouseX >= ix && mouseX <= ix + width && mouseY >= iy && mouseY <= iy + 18) {
+        if (button == 0 && mouseX >= ix && mouseX <= ix + width && mouseY >= iy && mouseY <= iy + headerHeight()) {
             dragging = true;
             customPosition = true;
             dragOffsetX = mouseX - x;
@@ -413,7 +448,7 @@ public class CategoryPanel {
         String query = ClickGUI.searchQuery;
         int listTop = iy + headerHeight();
         int totalH = getCurrentHeight(query);
-        int maxPanelHeight = (int)(mc.getWindow().getGuiScaledHeight() * 0.75f);
+        int maxPanelHeight = (int)(mc.getWindow().getGuiScaledHeight() * 0.70f);
         int panelBot = iy + Math.min(totalH, maxPanelHeight);
 
         if (mouseY < listTop || mouseY > panelBot) return false;
@@ -437,7 +472,7 @@ public class CategoryPanel {
         int ix = (int) x;
         int iy = (int) y;
         int width = (int) ModuleManager.get(ClickGui.class).panelWidth;
-        return mouseX >= ix && mouseX <= ix + width && mouseY >= iy && mouseY <= iy + 18;
+        return mouseX >= ix && mouseX <= ix + width && mouseY >= iy && mouseY <= iy + headerHeight();
     }
 
     public boolean wantsIbeamCursor(double mouseX, double mouseY) {
@@ -447,7 +482,7 @@ public class CategoryPanel {
         int width = (int) ModuleManager.get(ClickGui.class).panelWidth;
         int listTop = iy + headerHeight();
         int totalH = getCurrentHeight(ClickGUI.searchQuery);
-        int maxPanelHeight = (int)(MinecraftWrapper.getWrapper().getWindow().getGuiScaledHeight() * 0.75f);
+        int maxPanelHeight = (int)(MinecraftWrapper.getWrapper().getWindow().getGuiScaledHeight() * 0.70f);
         int panelBot = iy + Math.min(totalH, maxPanelHeight);
         if (mouseX < ix || mouseX > ix + width || mouseY < listTop || mouseY > panelBot) return false;
         for (ModuleButton btn : filterButtons(ClickGUI.searchQuery)) {
@@ -467,7 +502,7 @@ public class CategoryPanel {
         int btnH = (int) ModuleManager.get(ClickGui.class).buttonHeight;
         int listTop = iy + headerHeight();
         int totalH = getCurrentHeight(ClickGUI.searchQuery);
-        int maxPanelHeight = (int)(MinecraftWrapper.getWrapper().getWindow().getGuiScaledHeight() * 0.75f);
+        int maxPanelHeight = (int)(MinecraftWrapper.getWrapper().getWindow().getGuiScaledHeight() * 0.70f);
         int panelBot = iy + Math.min(totalH, maxPanelHeight);
         // clipped rows must not react
         if (mouseY < listTop || mouseY > panelBot) return false;
@@ -486,7 +521,7 @@ public class CategoryPanel {
         int width = (int) ModuleManager.get(ClickGui.class).panelWidth;
         int listTop = iy + headerHeight();
         int totalH = getCurrentHeight(searchQuery);
-        int maxPanelHeight = (int)(MinecraftWrapper.getWrapper().getWindow().getGuiScaledHeight() * 0.75f);
+        int maxPanelHeight = (int)(MinecraftWrapper.getWrapper().getWindow().getGuiScaledHeight() * 0.70f);
         int panelBot = iy + Math.min(totalH, maxPanelHeight);
 
         if (mouseX >= ix && mouseX <= ix + width && mouseY >= iy && mouseY <= panelBot) {

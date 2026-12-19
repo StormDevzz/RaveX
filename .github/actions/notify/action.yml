@@ -1,0 +1,227 @@
+name: 'RaveX Notify'
+description: 'Send push / failure / issue notifications to Telegram and Discord'
+
+inputs:
+  mode:
+    description: 'Notification mode: push | failure | issues'
+    required: true
+  discord-webhook:
+    description: 'Discord webhook for push/failure notifications'
+    required: false
+    default: ''
+  issues-discord-webhook:
+    description: 'Discord webhook for issue notifications'
+    required: false
+    default: ''
+  telegram-token:
+    description: 'Telegram bot token'
+    required: false
+    default: ''
+  telegram-channel:
+    description: 'Telegram channel id'
+    required: false
+    default: ''
+  build-status:
+    required: false
+    default: ''
+  build-duration:
+    required: false
+    default: ''
+  jar-name:
+    required: false
+    default: ''
+  jar-size:
+    required: false
+    default: ''
+  release-version:
+    required: false
+    default: ''
+  release-tag:
+    required: false
+    default: ''
+  release-outcome:
+    required: false
+    default: ''
+  delete-status:
+    required: false
+    default: ''
+  failed-jobs:
+    required: false
+    default: ''
+  issue-title:
+    required: false
+    default: ''
+  issue-body:
+    required: false
+    default: ''
+  issue-url:
+    required: false
+    default: ''
+  issue-number:
+    required: false
+    default: ''
+  issue-action:
+    required: false
+    default: ''
+  issue-creator:
+    required: false
+    default: ''
+
+runs:
+  using: composite
+  steps:
+    - shell: bash
+      env:
+        MODE: ${{ inputs.mode }}
+        DISCORD_WEBHOOK: ${{ inputs.discord-webhook }}
+        ISSUES_DISCORD_WEBHOOK: ${{ inputs.issues-discord-webhook }}
+        TG_TOKEN: ${{ inputs.telegram-token }}
+        CHANNEL_ID: ${{ inputs.telegram-channel }}
+        BUILD_STATUS: ${{ inputs.build-status }}
+        BUILD_DURATION: ${{ inputs.build-duration }}
+        JAR_NAME: ${{ inputs.jar-name }}
+        JAR_SIZE: ${{ inputs.jar-size }}
+        RELEASE_VERSION: ${{ inputs.release-version }}
+        RELEASE_TAG: ${{ inputs.release-tag }}
+        RELEASE_OUTCOME: ${{ inputs.release-outcome }}
+        DELETE_STATUS: ${{ inputs.delete-status }}
+        FAILED_JOBS: ${{ inputs.failed-jobs }}
+        ISSUE_TITLE: ${{ inputs.issue-title }}
+        ISSUE_BODY: ${{ inputs.issue-body }}
+        ISSUE_URL: ${{ inputs.issue-url }}
+        ISSUE_NUMBER: ${{ inputs.issue-number }}
+        ISSUE_ACTION: ${{ inputs.issue-action }}
+        ISSUE_CREATOR: ${{ inputs.issue-creator }}
+        REPO: ${{ github.repository }}
+        BRANCH: ${{ github.ref_name }}
+        PUSHER: ${{ github.event.head_commit.author.name }}
+        PUSHER_USERNAME: ${{ github.event.head_commit.author.username }}
+        COMPARE_URL: ${{ github.event.compare }}
+        HEAD_COMMIT_ID: ${{ github.event.head_commit.id }}
+        HEAD_COMMIT_URL: ${{ github.event.head_commit.url }}
+        HEAD_COMMIT_MSG: ${{ github.event.head_commit.message }}
+        HEAD_COMMIT_AUTHOR: ${{ github.event.head_commit.author.name }}
+        COMMITS_JSON: ${{ toJson(github.event.commits) }}
+        RUN_ID: ${{ github.run_id }}
+      run: |
+        send_tg() {
+          if [ -z "$TG_TOKEN" ] || [ -z "$CHANNEL_ID" ]; then echo "Telegram not configured, skipping."; return 0; fi
+          local resp
+          resp=$(curl -s -w "\nHTTP_STATUS:%{http_code}" -X POST "https://api.telegram.org/bot${TG_TOKEN}/sendMessage" \
+            --data-urlencode "chat_id=${CHANNEL_ID}" --data-urlencode "text=$1" -d "disable_web_page_preview=true")
+          echo "$resp" | tail -n 1
+        }
+        send_dc() {
+          local url="$1"; local payload="$2"
+          if [ -z "$url" ]; then echo "Discord webhook not configured, skipping."; return 0; fi
+          local resp
+          resp=$(curl -s -w "\nHTTP_STATUS:%{http_code}" -H "Content-Type: application/json" -d "$payload" "$url")
+          echo "$resp" | tail -n 1
+        }
+        sanitize_url() { if [ -z "$1" ] || [ "$1" = "null" ]; then echo "https://github.com/$REPO"; else echo "$1"; fi; }
+        COMMIT_MSG=$(echo "$HEAD_COMMIT_MSG" | head -n 1)
+        COMPARE_URL=$(sanitize_url "$COMPARE_URL")
+        RUN_URL="https://github.com/$REPO/actions/runs/$RUN_ID"
+        TIMESTAMP=$(date -u +"%Y-%m-%dT%H:%M:%SZ")
+
+        build_commits() {
+          if [ "$COMMITS_JSON" = "null" ] || [ -z "$COMMITS_JSON" ] || [ "$COMMITS_JSON" = "[]" ]; then
+            if [ -n "$HEAD_COMMIT_ID" ]; then
+              SHORT_ID="${HEAD_COMMIT_ID:0:7}"
+              HURL="$HEAD_COMMIT_URL"; if [ -z "$HURL" ] || [ "$HURL" = "null" ]; then HURL="https://github.com/$REPO/commit/$HEAD_COMMIT_ID"; fi
+              COMMIT_LIST="- [\`$SHORT_ID\`]($HURL) $COMMIT_MSG - **$HEAD_COMMIT_AUTHOR**"
+              COMMIT_COUNT=1
+            else
+              COMMIT_LIST="No commit details available."; COMMIT_COUNT=0
+            fi
+          else
+            COMMIT_LIST=$(echo "$COMMITS_JSON" | jq -r '.[] | "- [`" + .id[0:7] + "`](" + .url + ") " + (.message | split("\n")[0]) + " - **" + .author.name + "**"' 2>/dev/null || echo "No new commits.")
+            COMMIT_COUNT=$(echo "$COMMITS_JSON" | jq 'length')
+          fi
+        }
+
+        case "$MODE" in
+          push)
+            build_commits
+            STATUS_STR="SUCCESS (${BUILD_DURATION}s)"; COLOR=3796756; ARTIFACT_STR="\`$JAR_NAME\` (${JAR_SIZE})"
+            if [ -z "$BUILD_STATUS" ]; then STATUS_STR="SKIPPED (Setup Error)"; COLOR=16776960; ARTIFACT_STR="Build skipped."; fi
+            if [ "$BUILD_STATUS" != "success" ] && [ -n "$BUILD_STATUS" ]; then STATUS_STR="FAILED (${BUILD_DURATION}s)"; COLOR=16724787; ARTIFACT_STR="Build failed, no artifact."; fi
+            RELEASE_STR="SKIPPED"
+            if [ "$RELEASE_OUTCOME" = "success" ]; then
+              RELEASE_STR="RE-CREATED (\`$RELEASE_VERSION\` / \`$RELEASE_TAG\`)"
+              if [ "$DELETE_STATUS" = "deleted/cleaned" ]; then RELEASE_STR="$RELEASE_STR (old release cleaned)"; fi
+            elif [ "$RELEASE_OUTCOME" = "failure" ]; then RELEASE_STR="FAILED (Check Action Logs)"; COLOR=16724787
+            elif [ "$RELEASE_OUTCOME" = "skipped" ] && [ "$BUILD_STATUS" = "success" ]; then RELEASE_STR="SKIPPED (Not main/master)"; fi
+            TG_TEXT=$(printf '%s\n%s\n\n%s\n\n%s\n\n%s\n\n%s\n%s' \
+              "[$REPO] Push to $BRANCH" "Author: $PUSHER" "Message: $COMMIT_MSG" \
+              "Build: $STATUS_STR" "$RELEASE_STR" "Compare: $COMPARE_URL" "Logs: $RUN_URL")
+            DC_PAYLOAD=$(jq -n \
+              --arg title "New Push to $BRANCH ($COMMIT_COUNT Commits)" --arg url "$COMPARE_URL" \
+              --arg desc "$COMMIT_LIST" --arg repo "$REPO" --arg pusher "$PUSHER" \
+              --arg pusher_url "https://github.com/${PUSHER_USERNAME:-$PUSHER}" \
+              --arg pusher_icon "https://github.com/${PUSHER_USERNAME:-$PUSHER}.png" \
+              --arg status "$STATUS_STR" --arg artifact "$ARTIFACT_STR" --arg release "$RELEASE_STR" \
+              --arg run_url "$RUN_URL" --arg timestamp "$TIMESTAMP" --argjson color "$COLOR" \
+              '{embeds:[{title:$title,url:$url,description:$desc,color:$color,fields:[
+                {name:"Repository",value:$repo,inline:true},
+                {name:"Pusher",value:("["+$pusher+"]("+$pusher_url+")"),inline:true},
+                {name:"Compilation Status",value:$status,inline:true},
+                {name:"Release Management",value:$release,inline:false},
+                {name:"Build Artifact",value:$artifact,inline:false},
+                {name:"Run Logs",value:("["+$run_url+"]("+$run_url+")"),inline:false}],
+                author:{name:$pusher,url:$pusher_url,icon_url:$pusher_icon},
+                footer:{text:"RaveX CI"},timestamp:$timestamp}]}')
+            send_tg "$TG_TEXT"
+            send_dc "$DISCORD_WEBHOOK" "$DC_PAYLOAD"
+            ;;
+          failure)
+            TG_TEXT=$(printf '%s\n%s\n\n%s\n\n%s\n\n%s\n%s' \
+              "[$REPO] Push to $BRANCH - FAILED" "Author: $PUSHER" "Message: $COMMIT_MSG" \
+              "Build: FAILED (jobs:$FAILED_JOBS)" "Compare: $COMPARE_URL" "Logs: $RUN_URL")
+            DC_PAYLOAD=$(jq -n \
+              --arg title "Push to $BRANCH FAILED ($FAILED_JOBS)" --arg url "$COMPARE_URL" \
+              --arg desc "$COMMIT_MSG" --arg repo "$REPO" --arg pusher "$PUSHER" \
+              --arg pusher_url "https://github.com/${PUSHER_USERNAME:-$PUSHER}" \
+              --arg pusher_icon "https://github.com/${PUSHER_USERNAME:-$PUSHER}.png" \
+              --arg run_url "$RUN_URL" --arg timestamp "$TIMESTAMP" --argjson color 16724787 \
+              '{embeds:[{title:$title,url:$url,description:$desc,color:$color,fields:[
+                {name:"Repository",value:$repo,inline:true},
+                {name:"Pusher",value:("["+$pusher+"]("+$pusher_url+")"),inline:true},
+                {name:"Status",value:"FAILED",inline:true},
+                {name:"Failed Jobs",value:$desc,inline:false},
+                {name:"Run Logs",value:("["+$run_url+"]("+$run_url+")"),inline:false}],
+                author:{name:$pusher,url:$pusher_url,icon_url:$pusher_icon},
+                footer:{text:"RaveX CI"},timestamp:$timestamp}]}')
+            send_tg "$TG_TEXT"
+            send_dc "$DISCORD_WEBHOOK" "$DC_PAYLOAD"
+            ;;
+          issues)
+            IURL=$(sanitize_url "$ISSUE_URL")
+            ICREATOR="${ISSUE_CREATOR:-github-actor}"
+            ICOLOR=3796756
+            if [ "$ISSUE_ACTION" = "closed" ]; then ICOLOR=16724787
+            elif [ "$ISSUE_ACTION" = "reopened" ]; then ICOLOR=65535
+            elif [ "$ISSUE_ACTION" != "opened" ]; then ICOLOR=16776960; fi
+            TRUNC_BODY=$(echo "$ISSUE_BODY" | head -c 800)
+            if [ "${#ISSUE_BODY}" -gt 800 ]; then TRUNC_BODY="${TRUNC_BODY}..."; fi
+            TG_TEXT=$(printf '%s\n%s\n\n%s\n\n%s' \
+              "[$REPO] Issue #$ISSUE_NUMBER ($ISSUE_ACTION)" "Author: $ICREATOR" "Title: $ISSUE_TITLE" "$IURL")
+            DC_PAYLOAD=$(jq -n \
+              --arg title "Issue #$ISSUE_NUMBER: $ISSUE_TITLE" --arg url "$IURL" --arg desc "$TRUNC_BODY" \
+              --arg repo "$REPO" --arg creator "$ICREATOR" \
+              --arg creator_url "https://github.com/$ICREATOR" \
+              --arg creator_icon "https://github.com/$ICREATOR.png" \
+              --arg action "$ISSUE_ACTION" --arg timestamp "$TIMESTAMP" --argjson color "$ICOLOR" \
+              '{embeds:[{title:$title,url:$url,description:$desc,color:$color,fields:[
+                {name:"Repository",value:$repo,inline:true},
+                {name:"Creator",value:("["+$creator+"]("+$creator_url+")"),inline:true},
+                {name:"Action",value:($action|ascii_upcase),inline:true}],
+                author:{name:$creator,url:$creator_url,icon_url:$creator_icon},
+                footer:{text:"RaveX Git Issues"},timestamp:$timestamp}]}')
+            send_tg "$TG_TEXT"
+            send_dc "$ISSUES_DISCORD_WEBHOOK" "$DC_PAYLOAD"
+            ;;
+          *)
+            echo "Unknown mode: $MODE"; exit 1
+            ;;
+        esac

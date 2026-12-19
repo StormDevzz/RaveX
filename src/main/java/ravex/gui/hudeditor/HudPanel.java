@@ -23,15 +23,17 @@ import java.util.Map;
 import java.util.Set;
 
 public class HudPanel {
-    public static final int PANEL_W = 130;
-    public static final int HEADER_H = 18;
+    public static final int PANEL_W = 128;
+    public static final int HEADER_H = 26;
+    private static final int MAX_INLINE_HEIGHT = 800;
     private final Map<Module, Long> shakeStartNs = new HashMap<>();
     private int panelX;
     private int panelY;
     private boolean panelDragging;
     private int panelDragOffX;
     private int panelDragOffY;
-    private int modulePanelScroll;
+    private double scrollOffset = 0.0;
+    private double scrollTarget = 0.0;
     private float renderX;
     private float renderY;
     private float rotation;
@@ -50,6 +52,10 @@ public class HudPanel {
     private Module hoveredModule = null;
     private int lastPanelHeight = 0;
 
+    public static boolean isEditorAcrylicEnabled() {
+        return ClickGui.isAcrylicBlurEnabled() || Hud.isAcrylicBlurEnabled();
+    }
+
     public HudPanel() {
         panelX = -1;
         panelY = 10;
@@ -65,9 +71,8 @@ public class HudPanel {
         for (Module m : ModuleManager.INSTANCE.getHudModules()) {
             entries.add(new HudModuleEntry(m));
         }
-        if (modulePanelScroll >= entries.size()) {
-            modulePanelScroll = Math.max(0, entries.size() - 1);
-        }
+        scrollOffset = 0.0;
+        scrollTarget = 0.0;
     }
 
     public void init(int screenWidth) {
@@ -104,31 +109,50 @@ public class HudPanel {
         if (panelY < 0) panelY = 4;
     }
 
-    public void scroll(int amount, int total) {
-        int prev = modulePanelScroll;
-        if (amount < 0) modulePanelScroll = Math.min(total - 1, modulePanelScroll + 1);
-        else if (amount > 0) modulePanelScroll = Math.max(0, modulePanelScroll - 1);
-        if (modulePanelScroll != prev) {
-            EventBusHolder.get().post(new SoundEvent(SoundEvent.Type.SCROLL, 0.4f));
+    public void scrollPixels(double verticalAmount) {
+        double prev = scrollTarget;
+        scrollTarget += verticalAmount * 36.0;
+        if (Math.abs(scrollTarget - prev) > 0.1) {
+            EventBusHolder.get().post(new SoundEvent(SoundEvent.Type.SCROLL, 0.35f));
         }
     }
 
-    public int getScroll() { return modulePanelScroll; }
     public int getEntryCount() { return entries.size(); }
     public boolean isExpanded(Module m) { return expandedModules.contains(m); }
 
     public void toggleExpanded(Module m) {
+        HudModuleEntry targetEntry = null;
+        for (HudModuleEntry e : entries) {
+            if (e.getModule() == m) {
+                targetEntry = e;
+                break;
+            }
+        }
         if (expandedModules.contains(m)) {
             expandedModules.remove(m);
+            if (targetEntry != null) targetEntry.triggerFlash(0.55f);
             EventBusHolder.get().post(new SoundEvent(SoundEvent.Type.SETTINGS_CLOSE, 0.6f));
         } else {
             expandedModules.add(m);
+            if (targetEntry != null) targetEntry.triggerFlash(1.0f);
             EventBusHolder.get().post(new SoundEvent(SoundEvent.Type.SETTINGS_OPEN, 0.6f));
         }
     }
 
     private int getRowH() {
-        return (int) ModuleManager.get(ClickGui.class).buttonHeight + 2;
+        return (int) ModuleManager.get(ClickGui.class).buttonHeight + 3;
+    }
+
+    private int getEntryExpandedHeight(HudModuleEntry entry, float expandAnim) {
+        if (expandAnim <= 0.002f) return 0;
+        int paramW = Math.max(40, PANEL_W - 12);
+        int h = 0;
+        for (ParameterElement pe : entry.getParamEntries()) {
+            if (pe.getParameter().isVisible() || pe.getExpandAnimProgress() > 0.001f) {
+                h += pe.getHeight(paramW);
+            }
+        }
+        return (int) ((Math.min(h, MAX_INLINE_HEIGHT) + 6) * expandAnim);
     }
 
     public void render(GuiGraphics g, int mx, int my, int screenW, int screenH, int alpha, int accentColor) {
@@ -139,11 +163,43 @@ public class HudPanel {
         int pw = PANEL_W;
         int headerH = HEADER_H;
         int rowH = getRowH();
+
+        long nowNanos = System.nanoTime();
+        float expandDt = Math.min(0.05f, (nowNanos - lastExpandNanos) / 1_000_000_000f);
+        lastExpandNanos = nowNanos;
+        for (HudModuleEntry entry : entries) {
+            Module hud = entry.getModule();
+            boolean expanded = expandedModules.contains(hud);
+            float expandAnim = expandAnimMap.getOrDefault(hud, 0f);
+            float targetExpand = expanded ? 1f : 0f;
+            float speed = expanded ? 11f : 9f;
+            float step = 1f - (float) Math.exp(-expandDt * speed);
+            expandAnim += (targetExpand - expandAnim) * step;
+            if (Math.abs(targetExpand - expandAnim) < 0.0005f) expandAnim = targetExpand;
+            expandAnimMap.put(hud, expandAnim);
+        }
+
         int totalRows = getContentHeight();
-        int maxPh = Math.max(headerH + 40, screenH - 26);
-        int ph = Math.min(headerH + totalRows + 4, maxPh);
-        if (targetY + ph > screenH - 18) targetY = Math.max(4, screenH - ph - 18);
+        int maxPh = Math.max(headerH + 40, (int) (screenH * 0.78f));
+        int bottomPad = 6;
+        int ph = Math.min(headerH + totalRows + bottomPad, maxPh);
+        if (targetY + ph > screenH - 22) targetY = Math.max(4, screenH - ph - 22);
         if (targetY < 4) targetY = 4;
+
+        int viewportH = ph - headerH - bottomPad;
+        int maxScroll = Math.max(0, totalRows - viewportH);
+        if (scrollTarget > 0) scrollTarget = 0;
+        if (scrollTarget < -maxScroll) scrollTarget = -maxScroll;
+        if (scrollOffset > 0) scrollOffset = 0;
+        if (scrollOffset < -maxScroll) scrollOffset = -maxScroll;
+        double scrollDelta = scrollTarget - scrollOffset;
+        if (Math.abs(scrollDelta) < 0.5) {
+            scrollOffset = scrollTarget;
+        } else {
+            scrollOffset += scrollDelta * 0.28;
+        }
+        if (scrollOffset > 0) scrollOffset = 0;
+        if (scrollOffset < -maxScroll) scrollOffset = -maxScroll;
 
         long animNanos = System.nanoTime();
         float animDt = Math.min(50f, (animNanos - lastAnimNanos) / 1_000_000f);
@@ -208,7 +264,7 @@ public class HudPanel {
             }
         }
 
-        int pAlpha = (int) ((int) ModuleManager.get(ClickGui.class).panelOpacity * animAlpha);
+        int pAlpha = (int) ModuleManager.get(ClickGui.class).panelOpacity;
         int cornerRadius = Math.min((int) ModuleManager.get(ClickGui.class).cornerRadius, ph / 2);
 
         float stretch = Math.abs(rotation) * 0.3f;
@@ -222,157 +278,150 @@ public class HudPanel {
             g.pose().translate(-centerX, -centerY);
         }
 
-        boolean blurred = Hud.isAcrylicBlurEnabled()
+        Render2DUtility.drawNineSliceShadow(g, px, py, pw, ph, cornerRadius, 6,
+            ColorUtility.withAlpha(0x000000, Math.round(75 * animAlpha)));
+
+        boolean acrylicOn = isEditorAcrylicEnabled();
+        boolean blurred = acrylicOn
             && KawaseBlur.drawAcrylic(g, px, py, pw, ph, cornerRadius, animAlpha);
-        int tintAlpha = blurred ? Math.max((int) (54f * animAlpha), Math.round(pAlpha * 0.64f)) : pAlpha;
-        int bodyColor = ColorUtility.withAlpha(ColorUtility.PANEL_BODY_END, tintAlpha);
+        int tintAlpha = Math.round((blurred ? Math.max(92, Math.round(pAlpha * 0.58f)) : Math.max(140, pAlpha)) * animAlpha);
+        int bodyColor = ColorUtility.withAlpha(0x141622, tintAlpha);
         KawaseBlur.drawRoundedSolid(g, px, py, pw, ph, cornerRadius, bodyColor);
 
         if (ModuleManager.get(ClickGui.class).outlines) {
-            int borderColor = ColorUtility.applyAlpha(ModuleManager.get(ClickGui.class).outlineColor, animAlpha);
-            KawaseBlur.drawRoundedOutline(g, px, py, pw, ph, cornerRadius, 1.0f, borderColor);
+            int outCol = ModuleManager.get(ClickGui.class).outlineColor;
+            int outA = Math.round(((outCol >>> 24) & 0xFF) * animAlpha);
+            if (outA > 2) {
+                KawaseBlur.drawRoundedOutline(g, px, py, pw, ph, cornerRadius, 1.0f,
+                    ColorUtility.withAlpha(outCol, outA));
+            }
         }
 
-        boolean headerHov = mx >= px && mx <= px + pw && my >= py && my <= py + headerH;
-        if (headerHov) {
-            Render2DUtility.drawRound(g, px, py, pw, headerH, cornerRadius,
-                ColorUtility.withAlpha(accentColor, (int) (15 * animAlpha)));
-        }
-        g.fill(px, py + headerH - 1, px + pw, py + headerH,
-            ColorUtility.withAlpha(accentColor, (int) (40 * animAlpha)));
+        // HUD header with crisp 1:1 white palette icon and non-overlapping counter
+        String hudTitle = "HUD";
+        int titleW = FontRenderUtility.getStringWidth(hudTitle);
+        int iconSize = 11;
+        int iconY = py + (headerH - 2 - iconSize) / 2;
+        int titleY = py + (headerH - 2 - FontRenderUtility.getFontHeight()) / 2 + 1;
+        int iconCol = ColorUtility.withAlpha(0xFFF0F3FC, alpha);
+        boolean showCounter = ModuleManager.get(Hud.class).showCounter;
+        if (showCounter) {
+            int iconX = px + 7;
+            TextureLoaderUtility.drawCrispPaletteIcon(g, iconX, iconY, iconSize, iconCol);
+            FontRenderUtility.drawString(g, hudTitle, iconX + iconSize + 5, titleY,
+                ColorUtility.withAlpha(0xFFF2F5FF, alpha), false);
 
-        Identifier palTex = TextureLoaderUtility.getPaletteTexture();
-        if (palTex != null) {
-            int iconSize = 14;
-            g.blit(palTex, px + 4, py + 2, px + 4 + iconSize, py + 2 + iconSize,
-                0.0f, 1.0f, 0.0f, 1.0f);
-        }
-        FontRenderUtility.drawString(g, "HUD", px + 22, py + 3,
-            ColorUtility.withAlpha(0xFFD0D0E0, alpha), true);
-
-        if (ModuleManager.get(Hud.class).showCounter) {
             List<Module> huds = ModuleManager.INSTANCE.getHudModules();
             int enabledCount = 0;
             for (Module m : huds) { if (m.getEnabled()) enabledCount++; }
             String countText = enabledCount + "/" + huds.size();
             int cw = FontRenderUtility.getStringWidth(countText);
-            int badgeX = px + pw - cw - 12;
-            Render2DUtility.drawRound(g, badgeX, py + 3, cw + 8, 14, 4,
-                ColorUtility.withAlpha(accentColor, (int) (50 * animAlpha)));
-            FontRenderUtility.drawString(g, countText, badgeX + 4, py + 5,
-                enabledCount == huds.size() ? 0xFFA0E0A0 : 0xFFE0E0E0, true);
+            int badgeW = cw + 8;
+            int badgeX = px + pw - badgeW - 6;
+            int badgeY = py + (headerH - 2 - 13) / 2;
+            KawaseBlur.drawRoundedSolid(g, badgeX, badgeY, badgeW, 13, 4,
+                ColorUtility.withAlpha(0xFFFFFF, Math.round(14 * animAlpha)));
+            FontRenderUtility.drawString(g, countText, badgeX + 4, titleY,
+                ColorUtility.withAlpha(enabledCount == huds.size() ? 0xFFA0E0A0 : 0xFFB8C0D8, alpha), false);
+        } else {
+            int groupW = iconSize + 5 + titleW;
+            int startX = px + (pw - groupW) / 2;
+            TextureLoaderUtility.drawCrispPaletteIcon(g, startX, iconY, iconSize, iconCol);
+            startX += iconSize + 5;
+            FontRenderUtility.drawString(g, hudTitle, startX, titleY,
+                ColorUtility.withAlpha(0xFFF2F5FF, alpha), false);
+        }
+        g.fill(px + 6, py + headerH - 2, px + pw - 6, py + headerH - 1,
+            ColorUtility.withAlpha(0xFFFFFF, Math.round(16 * animAlpha)));
+
+        int listTop = py + headerH;
+        int clipBottom = py + ph - bottomPad;
+        // GuiGraphics.enableScissor transforms only 2 corners and collapses when the pose matrix is rotated
+        boolean useListScissor = !hasTransform;
+        if (useListScissor) {
+            Render2DUtility.pushScissor(g, px + 1, listTop, pw - 2, Math.max(1, clipBottom - listTop + 2));
         }
 
-        int cy = py + headerH + 2;
-        int clipBottom = py + ph - 2;
-        // GuiGraphics.enableScissor transforms only 2 corners and collapses when the pose matrix is rotated,
-        // so only scissor when settled (!hasTransform) and overflow exists; while tilting, stop drawing at clipBottom.
-        boolean useListScissor = !hasTransform && (headerH + totalRows + 4 > maxPh);
-        if (useListScissor) {
-            Render2DUtility.pushScissor(g, px, py + headerH, pw, Math.max(1, ph - headerH - 2));
-        }
-        int drawn = 0;
         hoveredModule = null;
         int btnH = (int) ModuleManager.get(ClickGui.class).buttonHeight;
-        long nowNanos = System.nanoTime();
-        float expandDt = Math.min(0.05f, (nowNanos - lastExpandNanos) / 1_000_000_000f);
-        lastExpandNanos = nowNanos;
-        float expandStep = 7f * expandDt;
-        for (int i = modulePanelScroll; i < entries.size() && drawn < 30; i++) {
-            if (!useListScissor && cy + rowH > clipBottom + 2) break;
-            HudModuleEntry entry = entries.get(i);
+        int btnRadius = Math.min(5, btnH / 2);
+        int btnX = px + 4;
+        int btnW = pw - 8;
+        int paramW = Math.max(40, pw - 12);
+        int cy = listTop + (int) Math.round(scrollOffset);
+        int cullTop = listTop - 8;
+        int cullBot = clipBottom + 8;
+
+        for (HudModuleEntry entry : entries) {
             Module hud = entry.getModule();
-            boolean hovered = mx >= px + 2 && mx <= px + pw - 2 && my >= cy && my <= cy + btnH;
+            float expandAnim = expandAnimMap.getOrDefault(hud, 0f);
+            int expandedH = getEntryExpandedHeight(entry, expandAnim);
+            int totalEntryH = rowH + expandedH;
+
+            if (cy + totalEntryH < cullTop || cy > cullBot) {
+                cy += totalEntryH;
+                continue;
+            }
+            if (!useListScissor && cy + btnH > clipBottom + 2) break;
+
+            boolean hovered = mx >= btnX && mx <= btnX + btnW && my >= cy && my <= cy + btnH
+                && cy + btnH > listTop && cy < clipBottom;
             if (hovered) hoveredModule = hud;
             boolean enabled = hud.getEnabled();
             boolean expanded = expandedModules.contains(hud);
-            float expandAnim = expandAnimMap.getOrDefault(hud, 0f);
-            float targetExpand = expanded ? 1f : 0f;
-            if (expandAnim < targetExpand) {
-                expandAnim = Math.min(targetExpand, expandAnim + expandStep);
-            } else if (expandAnim > targetExpand) {
-                expandAnim = Math.max(targetExpand, expandAnim - expandStep);
-            }
-            if (Math.abs(targetExpand - expandAnim) < 0.004f) expandAnim = targetExpand;
-            expandAnimMap.put(hud, expandAnim);
-            entry.render(g, px + 2 + Math.round(shakeOf(hud)), cy, pw - 4, hovered, enabled, alpha, accentColor, mx, my, expanded, expandAnim);
-            cy += rowH;
-            drawn++;
-            if (expandAnim > 0.005f) {
-                int totalParamH = 0;
-                int rowCount = 0;
-                List<ParameterElement> params = entry.getParamEntries();
-                for (ParameterElement pe : params) {
-                    pe.updateAnimations();
-                    if (!pe.getParameter().isVisible()) continue;
-                    int ph2 = pe.getHeight();
-                    if (ph2 <= 0) continue;
-                    totalParamH += ph2;
-                    rowCount++;
-                }
-                float easedExpand = AnimationUtility.Easing.QUINT_OUT.apply(expandAnim);
-                int actualH = (int) (totalParamH * easedExpand);
-                if (!useListScissor && cy + actualH > clipBottom) {
-                    actualH = Math.max(0, clipBottom - cy);
-                }
-                if (actualH > 0) {
-                    // the parameter block sits inside the row, same offsets as the click gui
-                    int paramX = px + 5;
-                    int paramY = cy;
-                    int paramW = pw - 10;
-                    int btnAlpha = (int) ModuleManager.get(ClickGui.class).buttonOpacity;
-                    int btnRadius = Math.min((int) ModuleManager.get(ClickGui.class).cornerRadius, btnH / 2);
-                    int bgAlpha = (int) (Math.max(btnAlpha / 2, 24) * animAlpha);
-                    Render2DUtility.drawRound(g, paramX, paramY, paramW, actualH,
-                        Math.max(4, btnRadius - 2), ColorUtility.withAlpha(0x0A0A14, bgAlpha));
+            int drawBtnX = btnX + Math.round(shakeOf(hud));
 
-                    int accentH = (int) (actualH * AnimationUtility.Easing.CUBIC_OUT.apply(expandAnim));
-                    if (accentH > 1) {
-                        int barColor = ColorUtility.withAlpha(accentColor, (int) (expandAnim * 150 * animAlpha));
-                        Render2DUtility.drawRound(g, paramX + 2, paramY + 1, 2, accentH, 1, barColor);
+            // Unified ClickGUI-style rounded container wrapping button header + settings, preserving Acrylic Blur
+            if (expandedH > 2) {
+                int cardH = btnH + expandedH;
+                int cardAlpha = Math.round((acrylicOn ? 56f : 168f) * Math.min(1f, expandAnim * 1.4f) * animAlpha);
+                int cardBg = ColorUtility.withAlpha(acrylicOn ? 0x0C0F1A : 0x191C2B, cardAlpha);
+                KawaseBlur.drawRoundedSolid(g, btnX, cy, btnW, cardH, btnRadius, cardBg);
+                var cgOut = ModuleManager.get(ClickGui.class);
+                if (!acrylicOn && cgOut != null && cgOut.outlines) {
+                    int outCol = cgOut.outlineColor;
+                    int outA = Math.round(((outCol >>> 24) & 0xFF) * expandAnim * animAlpha);
+                    if (outA > 1) {
+                        KawaseBlur.drawRoundedOutline(g, btnX, cy, btnW, cardH, btnRadius, 0.85f,
+                            ColorUtility.withAlpha(outCol, outA));
                     }
-
-                    float lastDelay = rowCount > 1 ? (rowCount - 1) * 0.06f : 0f;
-                    float delayScale = lastDelay > 0.9f ? 0.9f / lastDelay : 1f;
-                    float rowSpan = Math.max(0.1f, 1f - lastDelay * delayScale);
-                    boolean useParamScissor = !hasTransform;
-                    if (useParamScissor) {
-                        Render2DUtility.pushScissor(g, paramX, paramY, paramW, actualH);
-                    }
-                    int pcy = paramY;
-                    int rowIdx = 0;
-                    for (ParameterElement pe : params) {
-                        if (!pe.getParameter().isVisible()) continue;
-                        int ph2 = pe.getHeight();
-                        if (ph2 <= 0) continue;
-                        if (!useParamScissor && pcy + ph2 > paramY + actualH + 2) break;
-                        float delay = rowIdx * 0.06f * delayScale;
-                        float rowT = AnimationUtility.clamp((expandAnim - delay) / rowSpan, 0f, 1f);
-                        float rowEased = AnimationUtility.Easing.QUINT_OUT.apply(rowT);
-                        int slide = (int) ((1f - rowEased) * 6f);
-                        pe.render(g, paramX + 2, pcy + slide, paramW, ph2, mx, my);
-                        pcy += ph2;
-                        rowIdx++;
-                    }
-                    if (useParamScissor) {
-                        Render2DUtility.popScissor(g);
-                    }
-                    cy = paramY + actualH;
                 }
             }
+
+            entry.render(g, drawBtnX, cy, btnW, hovered, enabled, alpha, accentColor, mx, my, expanded, expandAnim);
+
+            if (expandedH > 0) {
+                int settingsTop = cy + btnH;
+                g.fill(btnX + 5, settingsTop, btnX + btnW - 5, settingsTop + 1,
+                    ColorUtility.withAlpha(0xFFFFFF, Math.round(18 * expandAnim * animAlpha)));
+
+                int visTop = Math.max(listTop, settingsTop + 1);
+                int visBot = Math.min(clipBottom, settingsTop + expandedH - 2);
+                boolean useParamScissor = !hasTransform;
+                if (useParamScissor) {
+                    Render2DUtility.pushScissor(g, btnX + 1, settingsTop + 1, btnW - 2, Math.max(1, expandedH - 2));
+                }
+                int pY = settingsTop + 3;
+                for (ParameterElement pe : entry.getParamEntries()) {
+                    if (!pe.getParameter().isVisible() && pe.getExpandAnimProgress() < 0.001f) continue;
+                    int pHeight = pe.getHeight(paramW);
+                    if (pHeight <= 0) continue;
+                    int pBot = pY + pHeight;
+                    if (!useParamScissor && pBot > clipBottom + 2) break;
+                    if (pBot > visTop && pY < visBot) {
+                        pe.render(g, px + 6, pY, paramW, pHeight, mx, my);
+                    }
+                    pY += pHeight;
+                }
+                if (useParamScissor) {
+                    Render2DUtility.popScissor(g);
+                }
+            }
+
+            cy += totalEntryH;
         }
         if (useListScissor) {
             Render2DUtility.popScissor(g);
-        }
-        if (modulePanelScroll > 0) {
-            FontRenderUtility.drawString(g, "\u2191",
-                px + pw / 2 - 4, py + headerH + 2,
-                ColorUtility.withAlpha(0xFF606070, alpha), false);
-        }
-        if (modulePanelScroll + 30 < entries.size()) {
-            FontRenderUtility.drawString(g, "\u2193",
-                px + pw / 2 - 4, py + ph - rowH + 1,
-                ColorUtility.withAlpha(0xFF606070, alpha), false);
         }
         if (hasTransform) {
             g.pose().popMatrix();
@@ -381,22 +430,10 @@ public class HudPanel {
 
     private int getContentHeight() {
         int h = 0;
-        int drawn = 0;
         int rowH = getRowH();
-        for (int i = modulePanelScroll; i < entries.size() && drawn < 30; i++) {
-            h += rowH;
-            drawn++;
-            HudModuleEntry entry = entries.get(i);
-            Module m = entry.getModule();
-            float anim = expandAnimMap.getOrDefault(m, 0f);
-            if (anim > 0.01f) {
-                int totalParamH = 0;
-                for (ParameterElement pe : entry.getParamEntries()) {
-                    if (!pe.getParameter().isVisible()) continue;
-                    totalParamH += pe.getHeight();
-                }
-                h += (int) (totalParamH * AnimationUtility.Easing.QUINT_OUT.apply(anim));
-            }
+        for (HudModuleEntry entry : entries) {
+            float anim = expandAnimMap.getOrDefault(entry.getModule(), 0f);
+            h += rowH + getEntryExpandedHeight(entry, anim);
         }
         return h;
     }
@@ -405,7 +442,8 @@ public class HudPanel {
         int px = Math.round(renderX), py = Math.round(renderY);
         int pw = PANEL_W;
         clamp(screenW, screenH);
-        if (mx >= px && mx <= px + pw && my >= py) {
+        int ph = lastPanelHeight > 0 ? lastPanelHeight : HEADER_H + 40;
+        if (mx >= px && mx <= px + pw && my >= py && my <= py + ph) {
             int headerH = HEADER_H;
             int rowH = getRowH();
             int btnH = (int) ModuleManager.get(ClickGui.class).buttonHeight;
@@ -416,14 +454,21 @@ public class HudPanel {
                 ravex.utility.misc.CursorUtility.setHand();
                 return true;
             }
-            int cy = py + headerH + 2;
-            for (int i = modulePanelScroll; i < entries.size(); i++) {
-                HudModuleEntry entry = entries.get(i);
+            int listTop = py + headerH;
+            int listBot = py + ph - 6;
+            if (my < listTop || my > listBot) return true;
+
+            int paramW = Math.max(40, pw - 12);
+            int cy = listTop + (int) Math.round(scrollOffset);
+            for (HudModuleEntry entry : entries) {
                 Module hud = entry.getModule();
+                float expandAnim = expandAnimMap.getOrDefault(hud, 0f);
+                int expandedH = getEntryExpandedHeight(entry, expandAnim);
+                int totalEntryH = rowH + expandedH;
+
                 if (my >= cy && my <= cy + btnH) {
                     if (btn == 0) {
                         hud.toggle();
-                        rebuildEntries();
                         return true;
                     }
                     if (btn == 1) {
@@ -437,21 +482,22 @@ public class HudPanel {
                     }
                     return true;
                 }
-                cy += rowH;
-                boolean expanded = expandedModules.contains(hud);
-                if (expanded) {
+                if (expandedModules.contains(hud) && expandedH > 0 && my > cy + btnH && my <= cy + btnH + expandedH) {
+                    int pcy = cy + btnH + 3;
                     for (ParameterElement pe : entry.getParamEntries()) {
-                        if (!pe.getParameter().isVisible()) continue;
-                        int ph = pe.getHeight();
-                        if (ph <= 0) continue;
-                        if (my >= cy && my <= cy + ph) {
-                            if (pe.mouseClicked(mx, my, btn, px + 7, cy, pw - 10, ph)) {
+                        if (!pe.getParameter().isVisible() && pe.getExpandAnimProgress() < 0.001f) continue;
+                        int pH = pe.getHeight(paramW);
+                        if (pH <= 0) continue;
+                        if (mx >= px + 6 && mx <= px + 6 + paramW && my >= pcy && my <= pcy + pH) {
+                            if (pe.mouseClicked(mx, my, btn, px + 6, pcy, paramW, pH)) {
                                 return true;
                             }
                         }
-                        cy += ph;
+                        pcy += pH;
                     }
+                    return true;
                 }
+                cy += totalEntryH;
             }
             return true;
         }

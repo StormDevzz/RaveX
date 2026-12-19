@@ -24,9 +24,17 @@ public abstract class MixinMinecraftClient {
     @Inject(method = "tick", at = @At("HEAD"))
     private void onTickHead(CallbackInfo ci) {
         ravex.modules.combat.KillAura.onPreTick();
+        ravex.modules.world.Scaffold.onPreTick();
     }
 
     // multi task, mining and attacking while using an item
+
+    @Inject(method = "startUseItem", at = @At("HEAD"), cancellable = true)
+    private void ravexKillAuraSuppressShieldUse(CallbackInfo ci) {
+        if (ravex.modules.combat.KillAura.shouldSuppressShieldUse()) {
+            ci.cancel();
+        }
+    }
 
     @ModifyExpressionValue(method = "startUseItem", at = @At(value = "INVOKE",
         target = "Lnet/minecraft/client/multiplayer/MultiPlayerGameMode;isDestroying()Z"))

@@ -1,21 +1,22 @@
 package ravex.modules.world;
 
+import java.util.List;
 import org.jetbrains.annotations.Nullable;
 import ravex.mcwrapper.MinecraftWrapper;
+import ravex.modules.Modules;
 import ravex.modules.annotations.Module;
 import ravex.modules.annotations.Parameter;
-import ravex.utility.client.ClientAlertUtility;
+import ravex.modules.combat.KillAura;
 import ravex.utility.misc.block.BlockUtility;
 import ravex.utility.movement.MoveUtility;
 import ravex.utility.player.InventoryUtility;
 import ravex.utility.player.SwingUtility;
-import ravex.utility.player.rotation.AimUtility;
 import ravex.utility.player.rotation.RotationUtility;
 import ravex.utility.player.rotation.SilentRotationUtility;
 
 @Module(name = "Scaffold", category = "Movement")
 public class Scaffold {
-    @Parameter(name = "Mode", modes = {"Vanilla", "Grim", "Verus", "Strict"})
+    @Parameter(name = "Mode", modes = {"NCP", "NCPStrict", "Grim", "Vanilla", "Strict"})
     public String mode = "Grim";
     @Parameter(name = "HeldFirst")
     public boolean heldFirst = false;
@@ -42,19 +43,12 @@ public class Scaffold {
     public boolean safeWalk = true;
     @Parameter(name = "KeepY")
     public boolean keepY = false;
-    // who sees the scaffold rotations
-    // normal - client and server
-    // silent - server only, camera stays still
-    @Parameter(name = "Rotation", modes = {"Normal", "Silent", "None"})
-    public String rotation = "Normal";
     @Parameter(name = "Render")
     public boolean render = true;
     @Parameter(name = "Animate", visible = "render")
     public boolean animate = true;
     @Parameter(name = "Color", color = true, visible = "render")
     public int highlightColor = 0xFF40A9F8;
-    @Parameter(name = "Debug")
-    public boolean debug = false;
     public static net.minecraft.world.phys.Vec3 highlightPos = null;
     public static float renderAlpha = 0.0f;
     public static double renderSize = 0.0;
@@ -64,22 +58,40 @@ public class Scaffold {
     public static final SilentRotationUtility silentRotation = new SilentRotationUtility();
     public static float viewYaw = 0f;
     public static float viewPitch = 0f;
-    // silent and none keep the camera still
+    // camera is never overwritten directly; mixins keep normal camera control
     public static boolean noRotateView() {
-        var s = ravex.modules.Modules.get(Scaffold.class);
-        return s != null && !"Normal".equals(s.rotation);
+        return false;
     }
+
+    public static boolean shouldCorrectMovement() {
+        if (!Modules.enabled(Scaffold.class) || !silentRotation.hasRotation) return false;
+        if (Modules.enabled(KillAura.class) && KillAura.hasSilentRotations()) return false;
+        var s = Modules.get(Scaffold.class);
+        return s != null && ("Grim".equals(s.mode) || "Strict".equals(s.mode));
+    }
+
+    public static boolean shouldBlockSprint() {
+        if (!Modules.enabled(Scaffold.class) || !silentRotation.hasRotation) return false;
+        var s = Modules.get(Scaffold.class);
+        return s != null && "Strict".equals(s.mode);
+    }
+
+    private static final List<net.minecraft.world.phys.AABB> UNIT_BOX = List.of(
+        new net.minecraft.world.phys.AABB(0.0, 0.0, 0.0, 1.0, 1.0, 1.0)
+    );
 
     public static boolean capturingView = false;
     private int currX, currY, currZ;
     private boolean hasCurr;
-    private boolean wasPlacing;
-    private long lastDebugTime;
-    private String lastDebugMsg = "";
     private double targetY = -1;
     private float prevAimYaw;
     private float prevAimPitch;
     private boolean hasPrevAim;
+    private float lastSentYaw;
+    private float lastSentPitch;
+    private boolean hasSentRot;
+    private int rotHoldTicks;
+    private int returnSlot = -1;
     private int[] lastDir;
     private int[] currDir;
     private long lastTargetMs;
@@ -103,33 +115,42 @@ public class Scaffold {
         var p = mc.getPlayer();
         targetY = p != null ? Math.floor(p.getY()) : -1;
         hasCurr = false;
-        wasPlacing = false;
         capturingView = false;
         hasPrevAim = false;
+        hasSentRot = false;
+        rotHoldTicks = 0;
+        returnSlot = -1;
+        silentRotation.hasRotation = false;
+        if (p != null) {
+            prevAimYaw = p.getYRot();
+            prevAimPitch = p.getXRot();
+            lastSentYaw = prevAimYaw;
+            lastSentPitch = prevAimPitch;
+        }
         lastDir = null;
         currDir = null;
         lastTargetMs = 0;
-        lastDebugMsg = "";
     }
 
     public void onDisable() {
         hasCurr = false;
+        silentRotation.hasRotation = false;
         var mc = MinecraftWrapper.getWrapper();
         var p = mc.getPlayer();
-        if (p != null && noRotateView() && wasPlacing) {
-            p.setYRot(viewYaw);
-            p.setXRot(viewPitch);
+        if (p != null && returnSlot != -1) {
+            InventoryUtility.selectSlot(p, returnSlot);
         }
+        returnSlot = -1;
         if (mc.getOptions() != null) {
             mc.getOptions().keyShift.setDown(physicalSneak(mc));
         }
-        wasPlacing = false;
         capturingView = false;
         hasPrevAim = false;
+        hasSentRot = false;
+        rotHoldTicks = 0;
         lastDir = null;
         currDir = null;
         lastTargetMs = 0;
-        lastDebugMsg = "";
     }
 
     private static boolean physicalSneak(MinecraftWrapper mc) {
@@ -139,7 +160,13 @@ public class Scaffold {
             || org.lwjgl.glfw.GLFW.glfwGetKey(win, org.lwjgl.glfw.GLFW.GLFW_KEY_RIGHT_SHIFT) == org.lwjgl.glfw.GLFW.GLFW_PRESS;
     }
 
-    public void onTick() {
+    public static void onPreTick() {
+        Scaffold sc = Modules.get(Scaffold.class);
+        if (sc == null || !Modules.enabled(Scaffold.class)) return;
+        sc.preTick();
+    }
+
+    private void preTick() {
         var mc = MinecraftWrapper.getWrapper();
         var p = mc.getPlayer();
         if (p == null || mc.getLevel() == null || mc.getOptions() == null) return;
@@ -152,7 +179,7 @@ public class Scaffold {
             || mc.getOptions().keyLeft.isDown() || mc.getOptions().keyRight.isDown();
         if (towerJump && !towerMoving) {
             var motion = MoveUtility.getMotion();
-            if ("Strict".equals(towerMode)) {
+            if ("Strict".equals(towerMode) || strictMode()) {
                 if (onGround) {
                     MoveUtility.setMotion(motion.x, 0.42, motion.z);
                 }
@@ -162,7 +189,7 @@ public class Scaffold {
             }
         }
         if (!onGround && !towerJump) {
-            bail(mc, p, "wait air");
+            bail(mc, p);
             return;
         }
         int[] dir = inputDir(mc, p);
@@ -177,12 +204,12 @@ public class Scaffold {
         }
         var target = pickTarget(mc, p, towerJump, bx, ry, bz, dir);
         if (target == null) {
-            bail(mc, p, dir == null && !towerJump ? "no input" : "no target");
+            bail(mc, p);
             return;
         }
         int slot = findPlaceableSlot(mc, p, target);
         if (slot == -1) {
-            bail(mc, p, "no block slot");
+            bail(mc, p);
             return;
         }
         currX = target.pos.getX();
@@ -196,69 +223,196 @@ public class Scaffold {
             renderG = ((hc >> 8) & 0xFF) / 255.0f;
             renderB = (hc & 0xFF) / 255.0f;
         }
+
         var nb = target.neighbor;
         var face = target.face;
-        var faceVec = SwingUtility.vec3(face.getStepX(), face.getStepY(), face.getStepZ());
-        boolean aimReady = !strictMode() || (hasPrevAim && aimHitsBlock(p, nb, prevAimYaw, prevAimPitch));
-        if (noRotateView()) {
-            if (!wasPlacing) {
-                viewYaw = p.getYRot();
-                viewPitch = p.getXRot();
-                capturingView = true;
-            }
-            wasPlacing = true;
-            p.setYRot(viewYaw);
-            p.setXRot(viewPitch);
-            prevAimYaw = viewYaw;
-            prevAimPitch = viewPitch;
-            hasPrevAim = true;
-        } else {
-            wasPlacing = false;
-            capturingView = false;
-            var aim = SwingUtility.centerOf(nb).add(faceVec.scale(0.5)).subtract(faceVec.scale(0.05));
-            float[] aimRot = RotationUtility.anglesTo(p.getEyePosition(), aim);
-            float[] limited = AimUtility.limitAngles(
-                p.getYRot(), aimRot[0],
-                p.getXRot(), aimRot[1],
-                18.0f
-            );
-            p.setYRot(limited[0]);
-            p.setXRot(limited[1]);
-            prevAimYaw = limited[0];
-            prevAimPitch = limited[1];
-            hasPrevAim = true;
+
+        if (strictMode() && p.isSprinting()) {
+            p.setSprinting(false);
         }
+
+        float[] rot = computeRotation(p, nb, face);
+        float rotYaw = rot[0];
+        float rotPitch = rot[1];
+        silentRotation.set(rotYaw, rotPitch);
+        p.yHeadRot = rotYaw;
+        p.yBodyRot = rotYaw;
+        rotHoldTicks = switch (mode) {
+            case "Strict" -> 6;
+            case "Grim" -> 5;
+            case "NCPStrict" -> 4;
+            default -> 3;
+        };
+
+        net.minecraft.world.phys.BlockHitResult exactHit = null;
+        boolean aimReady;
+        if ("Grim".equals(mode) || "Strict".equals(mode)) {
+            if (hasSentRot) {
+                exactHit = raycastFace(p, nb, face, lastSentYaw, lastSentPitch);
+            }
+            aimReady = exactHit != null;
+        } else if ("NCPStrict".equals(mode)) {
+            exactHit = raycastFace(p, nb, face, rotYaw, rotPitch);
+            aimReady = exactHit != null || aimHitsBlock(p, nb, rotYaw, rotPitch);
+        } else {
+            aimReady = true;
+        }
+
         if (!aimReady) {
             applySafeWalk(mc, p, target);
-            debug("wait aim");
             return;
         }
+
         long nowPlace = System.currentTimeMillis();
         boolean dup = target.pos.getX() == lastPlaceX && target.pos.getY() == lastPlaceY
             && target.pos.getZ() == lastPlaceZ && nowPlace - lastPlaceMs < 600;
         if (dup) {
             applySafeWalk(mc, p, target);
-            debug("wait sync");
             return;
         }
-        if (buildSpeed < 20 && nowPlace - lastPlaceMs < 1000L / buildSpeed) {
+        long minIntervalMs = buildSpeed < 20 ? (1000L / buildSpeed) : 0L;
+        if (strictMode()) {
+            minIntervalMs = Math.max(minIntervalMs, 100L);
+        }
+        if (minIntervalMs > 0L && nowPlace - lastPlaceMs < minIntervalMs) {
             applySafeWalk(mc, p, target);
-            debug("wait rate");
             return;
         }
         try {
-            place(mc, p, slot, nb, face);
-        } catch (Throwable t) {
-            debug("err " + t);
+            place(mc, p, slot, nb, face, exactHit);
+        } catch (Throwable ignored) {
             return;
         }
         applySafeWalk(mc, p, target);
     }
 
+    public void onTick() {
+        var mc = MinecraftWrapper.getWrapper();
+        var p = mc.getPlayer();
+        if (p == null || mc.getLevel() == null) {
+            silentRotation.hasRotation = false;
+            return;
+        }
+        if (silentRotation.hasRotation) {
+            lastSentYaw = silentRotation.yaw;
+            lastSentPitch = silentRotation.pitch;
+            hasSentRot = true;
+            p.yHeadRot = silentRotation.yaw;
+            p.yBodyRot = silentRotation.yaw;
+        } else {
+            lastSentYaw = p.getYRot();
+            lastSentPitch = p.getXRot();
+            hasSentRot = false;
+        }
+    }
+
+    private float[] computeRotation(net.minecraft.client.player.LocalPlayer p,
+                                    net.minecraft.core.BlockPos nb, net.minecraft.core.Direction face) {
+        if (!hasPrevAim) {
+            prevAimYaw = p.getYRot();
+            prevAimPitch = p.getXRot();
+            hasPrevAim = true;
+        }
+
+        var aimPoint = ("Vanilla".equals(mode) || "NCP".equals(mode))
+            ? SwingUtility.centerOf(nb).add(SwingUtility.vec3(face.getStepX(), face.getStepY(), face.getStepZ()).scale(0.5))
+            : bestFaceAimPoint(p, nb, face, prevAimYaw);
+
+        var eye = p.getEyePosition();
+        float[] targetAngles = RotationUtility.anglesTo(eye, aimPoint);
+        double horizDist = Math.hypot(aimPoint.x - eye.x, aimPoint.z - eye.z);
+        float targetYaw = targetAngles[0];
+        float targetPitch = targetAngles[1];
+        // Avoid yaw pole-spinning when looking almost straight down while towering
+        if (face == net.minecraft.core.Direction.UP && horizDist < 0.25) {
+            targetYaw = prevAimYaw;
+            targetPitch = Math.clamp(targetPitch, 78.0f, 88.0f);
+        }
+
+        float diffYaw = RotationUtility.normalizeYaw(targetYaw - prevAimYaw);
+        float diffPitch = targetPitch - prevAimPitch;
+
+        float stepYaw;
+        float stepPitch;
+        if ("Strict".equals(mode)) {
+            // Smooth, natural eased step for strict Grim + Matrix validation
+            float absY = Math.abs(diffYaw);
+            float absP = Math.abs(diffPitch);
+            float tY = Math.min(absY / 45.0f, 1.0f);
+            float tP = Math.min(absP / 35.0f, 1.0f);
+            float maxY = 4.5f + 11.5f * (tY * (2.0f - tY));
+            float maxP = 3.5f + 8.5f * (tP * (2.0f - tP));
+            stepYaw = Math.clamp(diffYaw, -maxY, maxY);
+            stepPitch = Math.clamp(diffPitch, -maxP, maxP);
+        } else if ("Grim".equals(mode)) {
+            stepYaw = Math.clamp(diffYaw, -50.0f, 50.0f);
+            stepPitch = Math.clamp(diffPitch, -30.0f, 30.0f);
+        } else if ("NCPStrict".equals(mode)) {
+            stepYaw = Math.clamp(diffYaw, -38.0f, 38.0f);
+            stepPitch = Math.clamp(diffPitch, -24.0f, 24.0f);
+        } else {
+            stepYaw = diffYaw;
+            stepPitch = diffPitch;
+        }
+
+        float gcd = RotationUtility.getGCD() * 0.15f;
+        if (gcd > 0.0f && !"Vanilla".equals(mode)) {
+            stepYaw = Math.round(stepYaw / gcd) * gcd;
+            stepPitch = Math.round(stepPitch / gcd) * gcd;
+        }
+
+        prevAimYaw = prevAimYaw + stepYaw;
+        prevAimPitch = RotationUtility.clampPitch(prevAimPitch + stepPitch);
+        return new float[]{prevAimYaw, prevAimPitch};
+    }
+
+    private static net.minecraft.world.phys.Vec3 bestFaceAimPoint(net.minecraft.client.player.LocalPlayer p,
+                                                                   net.minecraft.core.BlockPos nb,
+                                                                   net.minecraft.core.Direction face,
+                                                                   float currentYaw) {
+        var eye = p.getEyePosition();
+        double minX = nb.getX() + 0.15;
+        double maxX = nb.getX() + 0.85;
+        double minY = nb.getY() + 0.15;
+        double maxY = nb.getY() + 0.82;
+        double minZ = nb.getZ() + 0.15;
+        double maxZ = nb.getZ() + 0.85;
+
+        if (face == net.minecraft.core.Direction.UP) {
+            double rad = Math.toRadians(currentYaw);
+            double bx = Math.clamp(eye.x - Math.sin(rad) * 0.12, minX, maxX);
+            double bz = Math.clamp(eye.z + Math.cos(rad) * 0.12, minZ, maxZ);
+            return new net.minecraft.world.phys.Vec3(bx, nb.getY() + 1.0, bz);
+        }
+
+        return switch (face) {
+            case DOWN -> new net.minecraft.world.phys.Vec3(Math.clamp(eye.x, minX, maxX), nb.getY(), Math.clamp(eye.z, minZ, maxZ));
+            case NORTH -> new net.minecraft.world.phys.Vec3(Math.clamp(eye.x, minX, maxX), Math.clamp(eye.y, minY, maxY), nb.getZ());
+            case SOUTH -> new net.minecraft.world.phys.Vec3(Math.clamp(eye.x, minX, maxX), Math.clamp(eye.y, minY, maxY), nb.getZ() + 1.0);
+            case WEST -> new net.minecraft.world.phys.Vec3(nb.getX(), Math.clamp(eye.y, minY, maxY), Math.clamp(eye.z, minZ, maxZ));
+            case EAST -> new net.minecraft.world.phys.Vec3(nb.getX() + 1.0, Math.clamp(eye.y, minY, maxY), Math.clamp(eye.z, minZ, maxZ));
+            default -> new net.minecraft.world.phys.Vec3(Math.clamp(eye.x, minX, maxX), nb.getY() + 1.0, Math.clamp(eye.z, minZ, maxZ));
+        };
+    }
+
+    @Nullable
+    private static net.minecraft.world.phys.BlockHitResult raycastFace(net.minecraft.client.player.LocalPlayer p,
+                                                                       net.minecraft.core.BlockPos nb,
+                                                                       net.minecraft.core.Direction face,
+                                                                       float yaw, float pitch) {
+        var eye = p.getEyePosition();
+        var look = RotationUtility.getLookVector(yaw, pitch);
+        double maxDist = p.getAttributeValue(net.minecraft.world.entity.ai.attributes.Attributes.BLOCK_INTERACTION_RANGE);
+        var end = eye.add(look.scale(maxDist));
+        var hit = net.minecraft.world.phys.AABB.clip(UNIT_BOX, eye, end, nb);
+        if (hit == null || hit.getDirection() != face) return null;
+        return hit;
+    }
+
     @Nullable
     private TargetResult pickTarget(MinecraftWrapper mc, net.minecraft.client.player.LocalPlayer p, boolean towerJump,
                                     int bx, int ry, int bz, int[] dir) {
-        boolean grim = strictMode() || "Grim".equals(mode);
+        boolean grim = strictMode() || "Grim".equals(mode) || "NCPStrict".equals(mode);
         if (towerJump && !p.onGround()) {
             int fillY = (int) Math.floor(p.getY()) - 1;
             var fill = checkCandidate(mc, p, grim, bx, fillY, bz, false);
@@ -352,74 +506,39 @@ public class Scaffold {
     }
 
     private void place(MinecraftWrapper mc, net.minecraft.client.player.LocalPlayer p, int slot,
-                       net.minecraft.core.BlockPos nb, net.minecraft.core.Direction face) {
-        var hit = hitFor(nb, face);
-        var faceVec = SwingUtility.vec3(face.getStepX(), face.getStepY(), face.getStepZ());
-        var aim = hit.getLocation().subtract(faceVec.scale(0.05));
-        float[] exact = RotationUtility.anglesTo(p.getEyePosition(), aim);
-        float prevY = p.getYRot();
-        float prevX = p.getXRot();
+                       net.minecraft.core.BlockPos nb, net.minecraft.core.Direction face,
+                       @Nullable net.minecraft.world.phys.BlockHitResult rayHit) {
+        var hit = rayHit != null ? rayHit : hitFor(nb, face);
         int prevSlot = InventoryUtility.getSelectedSlot(p);
         if (slot != prevSlot) {
+            if (returnSlot == -1) returnSlot = prevSlot;
             InventoryUtility.selectSlot(p, slot);
         }
-        p.setYRot(exact[0]);
-        p.setXRot(exact[1]);
+        float savedYaw = p.getYRot();
+        float savedPitch = p.getXRot();
+        if (silentRotation.hasRotation) {
+            p.setYRot(silentRotation.yaw);
+            p.setXRot(silentRotation.pitch);
+        }
         var res = BlockUtility.useItemOn(mc, hit);
         BlockUtility.swing(mc);
-        if (slot != prevSlot) {
-            InventoryUtility.selectSlot(p, prevSlot);
-        }
-        p.setYRot(prevY);
-        p.setXRot(prevX);
+        p.setYRot(savedYaw);
+        p.setXRot(savedPitch);
         var target = nb.relative(face);
         if (res != null && res.consumesAction()) {
             lastPlaceX = target.getX();
             lastPlaceY = target.getY();
             lastPlaceZ = target.getZ();
             lastPlaceMs = System.currentTimeMillis();
-            debug("placed " + target.toShortString());
-        } else {
-            debug(diagnose(mc, p, slot, nb, face, hit, res));
         }
     }
 
-    private String diagnose(MinecraftWrapper mc, net.minecraft.client.player.LocalPlayer p, int slot,
-                            net.minecraft.core.BlockPos nb, net.minecraft.core.Direction face,
-                            net.minecraft.world.phys.BlockHitResult hit, net.minecraft.world.InteractionResult res) {
-        var level = mc.getLevel();
-        var target = nb.relative(face);
-        var stack = InventoryUtility.getItem(p, slot);
-        var item = stack.getItem();
-        var sb = new StringBuilder("fail res=").append(res);
-        sb.append(" h=").append(net.minecraft.core.registries.BuiltInRegistries.ITEM.getKey(item));
-        sb.append(" t=").append(target.toShortString());
-        sb.append(" tst=").append(net.minecraft.core.registries.BuiltInRegistries.BLOCK.getKey(level.getBlockState(target).getBlock()));
-        sb.append(" nb=").append(net.minecraft.core.registries.BuiltInRegistries.BLOCK.getKey(level.getBlockState(nb).getBlock()));
-        sb.append(" f=").append(face.getName());
-        sb.append(" ov=").append(p.getBoundingBox().intersects(new net.minecraft.world.phys.AABB(target)));
-        sb.append(" sec=").append(p.isSecondaryUseActive());
-        if (item instanceof net.minecraft.world.item.BlockItem bi) {
-            var ctx = new net.minecraft.world.item.context.BlockPlaceContext(p, net.minecraft.world.InteractionHand.MAIN_HAND, stack, hit);
-            var st = bi.getBlock().getStateForPlacement(ctx);
-            sb.append(" pst=").append(st);
-            if (st != null) {
-                sb.append(" surv=").append(st.canSurvive(level, target));
-                sb.append(" obst=").append(level.isUnobstructed(st, target,
-                    net.minecraft.world.phys.shapes.CollisionContext.placementContext(p)));
-            }
-        }
-        sb.append(" y=").append(p.getY());
-        return sb.toString();
-    }
-
-    private void bail(MinecraftWrapper mc, net.minecraft.client.player.LocalPlayer p, String msg) {
+    private void bail(MinecraftWrapper mc, net.minecraft.client.player.LocalPlayer p) {
         releaseView(p);
         if (mc.getOptions() != null) {
             boolean want = safeWalk && mc.getCurrentScreen() == null && atEdge(mc, p);
             mc.getOptions().keyShift.setDown(physicalSneak(mc) || want);
         }
-        debug(msg);
     }
 
     private boolean strictMode() {
@@ -505,31 +624,38 @@ public class Scaffold {
     }
 
     private void releaseView(net.minecraft.client.player.LocalPlayer p) {
-        if (noRotateView() && wasPlacing) {
-            wasPlacing = false;
-            capturingView = false;
-            hasPrevAim = false;
-            p.setYRot(viewYaw);
-            p.setXRot(viewPitch);
-        }
-    }
-
-    private void debug(String msg) {
-        if (!debug) return;
-        long now = System.currentTimeMillis();
-        if (msg.equals("no target") && now - lastDebugTime < 1500) {
-            lastDebugMsg = msg;
+        if (rotHoldTicks > 0) {
+            rotHoldTicks--;
+            if (silentRotation.hasRotation) {
+                p.yHeadRot = silentRotation.yaw;
+                p.yBodyRot = silentRotation.yaw;
+            }
             return;
         }
-        if (now - lastDebugTime < 350) {
-            lastDebugMsg = msg;
-            return;
+        if (strictMode() && silentRotation.hasRotation && hasPrevAim) {
+            float diffYaw = RotationUtility.normalizeYaw(p.getYRot() - prevAimYaw);
+            float diffPitch = p.getXRot() - prevAimPitch;
+            if (Math.abs(diffYaw) > 3.0f || Math.abs(diffPitch) > 3.0f) {
+                float stepYaw = Math.clamp(diffYaw, -16.0f, 16.0f);
+                float stepPitch = Math.clamp(diffPitch, -12.0f, 12.0f);
+                float gcd = RotationUtility.getGCD() * 0.15f;
+                if (gcd > 0.0f) {
+                    stepYaw = Math.round(stepYaw / gcd) * gcd;
+                    stepPitch = Math.round(stepPitch / gcd) * gcd;
+                }
+                prevAimYaw += stepYaw;
+                prevAimPitch = RotationUtility.clampPitch(prevAimPitch + stepPitch);
+                silentRotation.set(prevAimYaw, prevAimPitch);
+                p.yHeadRot = prevAimYaw;
+                p.yBodyRot = prevAimYaw;
+                return;
+            }
         }
-        boolean changed = !msg.equals(lastDebugMsg);
-        if (changed || now - lastDebugTime > 2000) {
-            lastDebugMsg = msg;
-            lastDebugTime = now;
-            ClientAlertUtility.alert("§8[§5Scaffold§8] §7" + msg);
+        silentRotation.hasRotation = false;
+        hasPrevAim = false;
+        if (returnSlot != -1) {
+            InventoryUtility.selectSlot(p, returnSlot);
+            returnSlot = -1;
         }
     }
 
@@ -543,7 +669,7 @@ public class Scaffold {
         if (opts.keyRight.isDown()) str += 1f;
         if (opts.keyLeft.isDown()) str -= 1f;
         if (fwd == 0f && str == 0f) return lastDir;
-        float yaw = (noRotateView() && capturingView) ? viewYaw : p.getYRot();
+        float yaw = p.getYRot();
         double rad = Math.toRadians(yaw);
         double wx = -Math.sin(rad) * fwd - Math.cos(rad) * str;
         double wz = Math.cos(rad) * fwd - Math.sin(rad) * str;
@@ -593,7 +719,7 @@ public class Scaffold {
         var mc = MinecraftWrapper.getWrapper();
         if (mc.getLevel() == null) return false;
         var state = BlockUtility.getState(mc.getLevel(), x, y, z);
-        return state.isAir() || BlockUtility.isBlock(state, "snow") || !state.getFluidState().isEmpty();
+        return state.isAir() || state.canBeReplaced() || !state.getFluidState().isEmpty();
     }
 
     private static net.minecraft.world.phys.BlockHitResult hitFor(net.minecraft.core.BlockPos nb, net.minecraft.core.Direction face) {

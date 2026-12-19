@@ -30,11 +30,11 @@ public class CoordsHud extends ravex.modules.Module {
     private static final int IS = HudRendererUtility.getIconSize();
 
     public CoordsHud() {
-        super("CoordsHud", 10, 10, 140, 18);
-        setX(10);
-        setY(10);
-        setWidth(140);
-        setHeight(18);
+        super("CoordsHud", 6, 25, 92, 16);
+        setX(6);
+        setY(25);
+        setWidth(92);
+        setHeight(16);
     }
 
     public void render(GuiGraphics graphics, float partialTicks) {
@@ -48,48 +48,47 @@ public class CoordsHud extends ravex.modules.Module {
         boolean colored = this.coloredLabels;
         int bx = getX(), by = getY();
 
-        String xStr = player != null ? String.format("%.1f", player.getX()) : "100.0";
-        String yStr = player != null ? String.format("%.1f", player.getY()) : "64.0";
-        String zStr = player != null ? String.format("%.1f", player.getZ()) : "-200.0";
+        String xStr = player != null ? String.valueOf((int) Math.floor(player.getX())) : "643";
+        String yStr = player != null ? String.valueOf((int) Math.floor(player.getY())) : "110";
+        String zStr = player != null ? String.valueOf((int) Math.floor(player.getZ())) : "461";
 
         int textW;
         if (colored) {
             textW = HudRendererUtility.textWidth("X ") + HudRendererUtility.textWidth(xStr)
-                + HudRendererUtility.textWidth("  Y ") + HudRendererUtility.textWidth(yStr)
-                + HudRendererUtility.textWidth("  Z ") + HudRendererUtility.textWidth(zStr);
+                + HudRendererUtility.textWidth(" Y ") + HudRendererUtility.textWidth(yStr)
+                + HudRendererUtility.textWidth(" Z ") + HudRendererUtility.textWidth(zStr);
         } else {
-            textW = HudRendererUtility.textWidth(xStr + " / " + yStr + " / " + zStr);
+            textW = HudRendererUtility.textWidth(xStr + " " + yStr + " " + zStr);
         }
 
-        int pw = 6 + textW + 6 + IS + 4;
-        int ph = 18;
+        int pw = 5 + IS + 4 + textW + 6;
+        int ph = 16;
         setWidth(pw);
         setHeight(ph);
 
         HudRendererUtility.drawBackground(graphics, bx, by, pw, ph);
+        HudRendererUtility.drawIcon(graphics, ICON, bx + 5, by + (ph - IS) / 2, ac);
 
-        int cx = bx + 6;
+        int cx = bx + 5 + IS + 4;
         int textY = by + (ph - HudRendererUtility.fontHeight()) / 2;
 
         if (colored) {
             HudRendererUtility.drawText(graphics, "X ", cx, textY, xColor, shadow);
             cx += HudRendererUtility.textWidth("X ");
-            HudRendererUtility.drawText(graphics, xStr, cx, textY, 0xFFE0E0E8, shadow);
+            HudRendererUtility.drawText(graphics, xStr, cx, textY, 0xFFE8ECF8, shadow);
             cx += HudRendererUtility.textWidth(xStr);
 
-            HudRendererUtility.drawText(graphics, "  Y ", cx, textY, yColor, shadow);
-            cx += HudRendererUtility.textWidth("  Y ");
-            HudRendererUtility.drawText(graphics, yStr, cx, textY, 0xFFE0E0E8, shadow);
+            HudRendererUtility.drawText(graphics, " Y ", cx, textY, yColor, shadow);
+            cx += HudRendererUtility.textWidth(" Y ");
+            HudRendererUtility.drawText(graphics, yStr, cx, textY, 0xFFE8ECF8, shadow);
             cx += HudRendererUtility.textWidth(yStr);
 
-            HudRendererUtility.drawText(graphics, "  Z ", cx, textY, zColor, shadow);
-            cx += HudRendererUtility.textWidth("  Z ");
-            HudRendererUtility.drawText(graphics, zStr, cx, textY, 0xFFE0E0E8, shadow);
+            HudRendererUtility.drawText(graphics, " Z ", cx, textY, zColor, shadow);
+            cx += HudRendererUtility.textWidth(" Z ");
+            HudRendererUtility.drawText(graphics, zStr, cx, textY, 0xFFE8ECF8, shadow);
         } else {
-            String plain = xStr + " / " + yStr + " / " + zStr;
-            HudRendererUtility.drawText(graphics, plain, cx, textY, 0xFFE0E0E8, shadow);
+            String plain = xStr + " " + yStr + " " + zStr;
+            HudRendererUtility.drawText(graphics, plain, cx, textY, 0xFFE8ECF8, shadow);
         }
-
-        HudRendererUtility.drawIcon(graphics, ICON, bx + pw - 4 - IS, by + (ph - IS) / 2, ac);
     }
 }

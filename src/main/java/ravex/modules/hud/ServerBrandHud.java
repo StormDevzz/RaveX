@@ -50,15 +50,16 @@ private static final Identifier ICON = TextureLoaderUtility.HUD_SERVERBRAND_WHIT
         } else {
             displayBrand = "\u00A77" + rawBrand;
         }
-        String labelText = singlePlayer ? "Singleplayer" : "Server Brand: " + displayBrand;
-        int tw = ravex.utility.render.FontRenderUtility.getStringWidth(labelText);
-        int pw = Math.max(100, 4 + tw + 4 + IS + 4);
-        int ph = 26;
+        String labelText = singlePlayer ? "Singleplayer" : displayBrand;
+        int tw = HudRendererUtility.textWidth(labelText);
+        int pw = Math.max(70, 5 + IS + 4 + tw + 6);
+        int ph = 16;
         setWidth(pw);
         setHeight(ph);
         int bx = getX(), by = getY();
         HudRendererUtility.drawBackground(graphics, bx, by, pw, ph);
-        ravex.utility.render.FontRenderUtility.drawString(graphics, labelText, bx + 4, by + 8, 0xFFFFFFFF, false);
-        HudRendererUtility.drawIcon(graphics, ICON, bx + pw - 4 - IS, by + (ph - IS) / 2, ColorUtility.getActiveColor());
+        HudRendererUtility.drawIcon(graphics, ICON, bx + 5, by + (ph - IS) / 2, ColorUtility.getActiveColor());
+        int ty = by + (ph - HudRendererUtility.fontHeight()) / 2;
+        HudRendererUtility.drawText(graphics, labelText, bx + 5 + IS + 4, ty, 0xFFE8ECF8, false);
     }
 }

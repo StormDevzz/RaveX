@@ -32,11 +32,11 @@ public class SpeedometerHud extends ravex.modules.Module {
     }
 
     public SpeedometerHud() {
-        super("SpeedometerHud", 10, 70, 70, 14);
-        setX(10);
-        setY(70);
-        setWidth(70);
-        setHeight(14);
+        super("SpeedometerHud", 232, 25, 62, 16);
+        setX(232);
+        setY(25);
+        setWidth(62);
+        setHeight(16);
     }
 
     protected void onEnable() {
@@ -74,12 +74,12 @@ public class SpeedometerHud extends ravex.modules.Module {
 
         int activeColor = ColorUtility.getActiveColor();
         String valStr = String.format("%.1f", displaySpeed);
-        String labelStr = " " + unitMode.toLowerCase();
+        String labelStr = unitMode.equals("KMH") ? " Kmh" : " Bps";
 
         int tw = HudRendererUtility.textWidth(valStr) + HudRendererUtility.textWidth(labelStr);
         int IS = HudRendererUtility.getIconSize();
-        int pw = 4 + tw + 4 + IS + 4;
-        int ph = 14;
+        int pw = 5 + IS + 4 + tw + 6;
+        int ph = 16;
 
         setWidth(pw);
         setHeight(ph);
@@ -88,12 +88,12 @@ public class SpeedometerHud extends ravex.modules.Module {
 
         int bx = getX(), by = getY();
         HudRendererUtility.drawBackground(graphics, bx, by, pw, ph);
+        HudRendererUtility.drawIcon(graphics, ICON, bx + 5, by + (ph - IS) / 2, activeColor);
 
-        int ix = bx + 4;
-        HudRendererUtility.drawText(graphics, valStr, ix, by + 2, activeColor, shadow);
+        int ix = bx + 5 + IS + 4;
+        int ty = by + (ph - HudRendererUtility.fontHeight()) / 2;
+        HudRendererUtility.drawText(graphics, valStr, ix, ty, 0xFFF0F3FF, shadow);
         ix += HudRendererUtility.textWidth(valStr);
-        HudRendererUtility.drawText(graphics, labelStr, ix, by + 2, 0xFF8080A0, false);
-
-        HudRendererUtility.drawIcon(graphics, ICON, bx + pw - 4 - IS, by + (ph - IS) / 2, activeColor);
+        HudRendererUtility.drawText(graphics, labelStr, ix, ty, 0xFF9EA6BE, false);
     }
 }

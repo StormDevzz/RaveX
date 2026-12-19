@@ -43,6 +43,11 @@ public class KillAura {
     @Parameter(name = "Sprint", modes = {"Normal", "Legit", "HvH"})
     public String sprintMode = "Normal";
 
+    @Parameter(name = "Shield", modes = {"Ignore", "Pause", "Unblock"})
+    public String shieldMode = "Unblock";
+    @Parameter(name = "ShieldFucker")
+    public boolean shieldBreaker = true;
+
     @Parameter(name = "AutoWeapon")
     public boolean autoWeapon = false;
 
@@ -89,8 +94,6 @@ public class KillAura {
     public double maxPitchStep = 18.0;
     @Parameter(name = "HitboxAim", visible = "advanced")
     public boolean hitboxAim = true;
-    @Parameter(name = "ShieldBreaker", visible = "advanced")
-    public boolean shieldBreaker = true;
     @Parameter(name = "PauseWhileEating", visible = "advanced")
     public boolean pauseWhileEating = false;
     @Parameter(name = "RayTrace", modes = {"Off", "Hitbox", "Alternative"}, visible = "advanced")
@@ -108,6 +111,11 @@ public class KillAura {
     private net.minecraft.world.phys.Vec3 hitboxMotion = net.minecraft.world.phys.Vec3.ZERO;
 
     private int sprintResetTicks = 0;
+    private int shieldSuppressTicks = 0;
+    private int shieldUnblockDelayTicks = 0;
+    private int shieldReblockGraceTicks = 0;
+    private int shieldBreakReturnSlot = -1;
+    private int shieldBreakReturnTicks = 0;
     public static boolean serverSprinting = false;
 
     public static void onCritSound(long now) {
@@ -142,7 +150,7 @@ public class KillAura {
         var mc = MinecraftWrapper.getWrapper();
         if (mc.getPlayer() != null) {
             serverSprinting = PlayerUtility.isSprinting(mc.getPlayer());
-            prevYaw = RotationUtility.normalizeYaw(mc.getPlayer().getYRot());
+            prevYaw = mc.getPlayer().getYRot();
             prevPitch = mc.getPlayer().getXRot();
             lastCalcYaw = prevYaw;
             lastCalcPitch = prevPitch;
@@ -150,6 +158,11 @@ public class KillAura {
         anglesUpdatedThisTick = false;
         lastAngleTarget = null;
         critWaitStartMs = 0L;
+        shieldSuppressTicks = 0;
+        shieldUnblockDelayTicks = 0;
+        shieldReblockGraceTicks = 0;
+        shieldBreakReturnSlot = -1;
+        shieldBreakReturnTicks = 0;
     }
 
     @Subscribe
@@ -175,6 +188,17 @@ public class KillAura {
         lastCalcPitch = 0f;
         critWaitStartMs = 0L;
         sprintResetTicks = 0;
+        shieldSuppressTicks = 0;
+        shieldUnblockDelayTicks = 0;
+        shieldReblockGraceTicks = 0;
+        if (shieldBreakReturnSlot != -1) {
+            var mc = MinecraftWrapper.getWrapper();
+            if (mc.getPlayer() != null) {
+                InventoryUtility.selectSlot(mc.getPlayer(), shieldBreakReturnSlot);
+            }
+            shieldBreakReturnSlot = -1;
+        }
+        shieldBreakReturnTicks = 0;
         airTicks = 0;
         predictedFall = 0.0;
         groundJumpTicks = 0;
@@ -191,12 +215,35 @@ public class KillAura {
         var mc = MinecraftWrapper.getWrapper();
         if (mc.getPlayer() == null || mc.getLevel() == null) return;
 
-        if (ka.sprintResetTicks > 0) {
+        if (ka.shieldSuppressTicks > 0) {
+            ka.shieldSuppressTicks--;
+        }
+        if (ka.shieldUnblockDelayTicks > 0) {
+            ka.shieldUnblockDelayTicks--;
+        }
+        if (ka.shieldReblockGraceTicks > 0) {
+            ka.shieldReblockGraceTicks--;
+        }
+        if (ka.shieldBreakReturnTicks > 0) {
+            ka.shieldBreakReturnTicks--;
+            if (ka.shieldBreakReturnTicks == 0 && ka.shieldBreakReturnSlot != -1) {
+                InventoryUtility.selectSlot(mc.getPlayer(), ka.shieldBreakReturnSlot);
+                ka.shieldBreakReturnSlot = -1;
+            }
+        }
+
+        boolean shieldSprintLock = ka.shieldSuppressTicks > 0
+            || ka.shieldUnblockDelayTicks > 0
+            || ka.shieldReblockGraceTicks > 0
+            || (!"Ignore".equals(ka.shieldMode) && isUsingShield(mc.getPlayer()));
+
+        if (shieldSprintLock) {
+            mc.getPlayer().setSprinting(false);
+        } else if (ka.sprintResetTicks > 0) {
             ka.sprintResetTicks--;
             mc.getPlayer().setSprinting(false);
             if (ka.sprintResetTicks == 0 && canStartSprint(mc)) {
                 mc.getPlayer().setSprinting(true);
-                NetworkUtility.sendPlayerCommand(net.minecraft.network.protocol.game.ServerboundPlayerCommandPacket.Action.START_SPRINTING);
             }
         } else {
             switch (ka.sprintMode) {
@@ -245,6 +292,8 @@ public class KillAura {
             ka.currentTarget = null;
             silentRotation.hasRotation = false;
             ka.snap2Ticks = 0;
+            ka.shieldUnblockDelayTicks = 0;
+            ka.shieldSuppressTicks = Math.min(ka.shieldSuppressTicks, 1);
             ka.prevYaw = player.getYRot();
             ka.prevPitch = player.getXRot();
             return;
@@ -259,8 +308,21 @@ public class KillAura {
         }
 
         if (ka.autoJump && ka.smartCrits && player.onGround()
-                && !mc.getOptions().keyJump.isDown() && !PlayerUtility.isUsingItem(player)) {
+                && !mc.getOptions().keyJump.isDown() && !PlayerUtility.isUsingItem(player)
+                && ka.shieldSuppressTicks == 0 && ka.shieldReblockGraceTicks == 0) {
             player.jumpFromGround();
+        }
+
+        boolean enemyBlocking = ka.shieldBreaker && isEnemyBlocking(target) && findAxeSlot(player) != -1;
+
+        boolean shieldHoldingRot = ("Pause".equals(ka.shieldMode) && isUsingShield(player))
+                || ("Unblock".equals(ka.shieldMode) && (ka.shieldReblockGraceTicks > 0
+                    || (isUsingShield(player) && !enemyBlocking && player.getAttackStrengthScale(0.5f) < 0.70f)));
+        if (shieldHoldingRot) {
+            silentRotation.hasRotation = false;
+            ka.prevYaw = player.getYRot();
+            ka.prevPitch = player.getXRot();
+            return;
         }
 
         boolean speedActive = Modules.enabled(Speed.class);
@@ -268,20 +330,33 @@ public class KillAura {
         boolean speedHopping = speedActive && MoveUtility.isMoving();
         boolean jumpHeld = mc.getOptions().keyJump.isDown() || ka.autoJump || speedHopping;
         boolean isJumping = inAir || (jumpHeld && ka.groundJumpTicks <= 5);
-        boolean wantCrit = ka.smartCrits && (ka.onlyCritz || isJumping);
+        boolean wantCrit = ka.smartCrits && canCritInState(player) && (ka.onlyCritz || isJumping);
+        float preAttackScale = player.getAttackStrengthScale(0.5f);
 
-        if (ka.mode.startsWith("Snap2")) {
-            boolean imminent;
-            if (wantCrit) {
-                imminent = canPerformCrit(ka, player) && player.getAttackStrengthScale(0.5f) >= 0.85f;
-                if (!imminent && inAir && player.getAttackStrengthScale(0.5f) >= 0.85f && player.getDeltaMovement().y < 0.15) {
-                    imminent = true;
-                }
-            } else {
-                imminent = player.getAttackStrengthScale(0.5f) >= Math.max(0.75f, (float) ka.cooldownThreshold - 0.1f);
+        boolean attackImminent;
+        if (enemyBlocking) {
+            attackImminent = true;
+        } else if (wantCrit) {
+            attackImminent = preAttackScale >= 0.80f
+                && (canPerformCrit(ka, player) || (inAir && player.getDeltaMovement().y < 0.12));
+        } else {
+            attackImminent = preAttackScale >= Math.max(0.75f, (float) ka.cooldownThreshold - 0.15f);
+        }
+
+        if ("Unblock".equals(ka.shieldMode) && isUsingShield(player)
+                && distToTarget <= ka.range && attackImminent) {
+            player.setSprinting(false);
+            if (mc.getGameMode() != null) {
+                mc.getGameMode().getRaw().releaseUsingItem(player);
             }
-            if (imminent) {
-                ka.snap2Ticks = Math.max(ka.snap2Ticks, ka.interactTicks);
+            ka.shieldUnblockDelayTicks = 1;
+            ka.shieldSuppressTicks = 2;
+        }
+
+        if (ka.mode.startsWith("Snap2") && attackImminent) {
+            ka.snap2Ticks = Math.max(ka.snap2Ticks, ka.interactTicks);
+            if (wantCrit && (player.isSprinting() || serverSprinting)) {
+                player.setSprinting(false);
             }
         }
 
@@ -295,7 +370,7 @@ public class KillAura {
 
         silentRotation.set(freshYaw, freshPitch);
 
-        if (ka.attackTiming.equals("Pre")) {
+        if (ka.mode.startsWith("Snap2") || ka.attackTiming.equals("Pre")) {
             tryAttack(ka, mc, target, freshYaw, freshPitch);
         }
     }
@@ -348,35 +423,49 @@ public class KillAura {
             }
         }
 
-        float yaw, pitch;
-        if (anglesUpdatedThisTick && target == lastAngleTarget) {
-            yaw = lastCalcYaw;
-            pitch = lastCalcPitch;
+        boolean tickEnemyBlocking = shieldBreaker && isEnemyBlocking(target) && findAxeSlot(mc.getPlayer()) != -1;
+        boolean tickShieldHoldingRot = ("Pause".equals(shieldMode) && isUsingShield(mc.getPlayer()))
+                || ("Unblock".equals(shieldMode) && (shieldReblockGraceTicks > 0
+                    || (isUsingShield(mc.getPlayer()) && !tickEnemyBlocking && mc.getPlayer().getAttackStrengthScale(0.5f) < 0.70f)));
+        if (tickShieldHoldingRot) {
+            silentRotation.hasRotation = false;
+            anglesUpdatedThisTick = false;
+            lastAngleTarget = null;
+            prevYaw = mc.getPlayer().getYRot();
+            prevPitch = mc.getPlayer().getXRot();
         } else {
-            float[] angles = calculateAngles(mc, target);
-            yaw   = angles[0];
-            pitch = RotationUtility.clampPitch(angles[1]);
-        }
-        anglesUpdatedThisTick = false;
-        lastAngleTarget = null;
+            float yaw, pitch;
+            if (anglesUpdatedThisTick && target == lastAngleTarget) {
+                yaw = lastCalcYaw;
+                pitch = lastCalcPitch;
+            } else {
+                float[] angles = calculateAngles(mc, target);
+                yaw   = angles[0];
+                pitch = RotationUtility.clampPitch(angles[1]);
+            }
+            anglesUpdatedThisTick = false;
+            lastAngleTarget = null;
 
-        silentRotation.set(yaw, pitch);
-        if (freeLook) {
-            mc.getPlayer().yHeadRot = yaw;
-            mc.getPlayer().yBodyRot = yaw;
-        } else {
-            mc.getPlayer().setYRot(yaw);
-            mc.getPlayer().setXRot(pitch);
-            mc.getPlayer().yHeadRot = yaw;
-            mc.getPlayer().yBodyRot = yaw;
-        }
+            silentRotation.set(yaw, pitch);
+            if (freeLook) {
+                mc.getPlayer().yHeadRot = yaw;
+                mc.getPlayer().yBodyRot = yaw;
+            } else {
+                mc.getPlayer().setYRot(yaw);
+                mc.getPlayer().setXRot(pitch);
+                mc.getPlayer().yHeadRot = yaw;
+                mc.getPlayer().yBodyRot = yaw;
+            }
 
-        if (autoJump && smartCrits && mc.getPlayer().onGround()
-                && !mc.getOptions().keyJump.isDown() && currentTarget != null && !PlayerUtility.isUsingItem(mc.getPlayer()))
-            mc.getPlayer().jumpFromGround();
+            if (autoJump && smartCrits && mc.getPlayer().onGround()
+                    && !mc.getOptions().keyJump.isDown() && currentTarget != null
+                    && !PlayerUtility.isUsingItem(mc.getPlayer())
+                    && shieldSuppressTicks == 0 && shieldReblockGraceTicks == 0)
+                mc.getPlayer().jumpFromGround();
 
-        if (currentTarget != null) {
-            tryAttack(this, mc, currentTarget, yaw, pitch);
+            if (currentTarget != null && attackTiming.equals("Post") && !mode.startsWith("Snap2")) {
+                tryAttack(this, mc, currentTarget, yaw, pitch);
+            }
         }
 
         if (snap2Ticks > 0) {
@@ -472,26 +561,31 @@ public class KillAura {
         boolean critPossible = canCritInState(player);
         boolean wantCrit = ka.smartCrits && critPossible && (ka.onlyCritz || isJumping);
 
-        float attackScale = player.getAttackStrengthScale(0.5f);
-        if (target.hurtTime > 4 && attackScale < 0.85f) return;
+        int axeSlot = ka.shieldBreaker && isEnemyBlocking(target) ? findAxeSlot(player) : -1;
+        boolean breakingShield = axeSlot != -1;
 
         long now = System.currentTimeMillis();
-        if (wantCrit) {
-            if (!canPerformCrit(ka, player)) {
-                // Avoid soft-locking when jumping under a low 2-block ceiling if OnlyCritz is off
-                if (!ka.onlyCritz && attackScale >= 0.99f) {
-                    if (ka.critWaitStartMs == 0L) ka.critWaitStartMs = now;
-                    if (now - ka.critWaitStartMs < 420L) return;
+        if (!breakingShield) {
+            float attackScale = player.getAttackStrengthScale(0.5f);
+            if (target.hurtTime > 4 && attackScale < 0.85f) return;
+
+            if (wantCrit) {
+                if (!canPerformCrit(ka, player)) {
+                    // Avoid soft-locking when jumping under a low 2-block ceiling if OnlyCritz is off
+                    if (!ka.onlyCritz && attackScale >= 0.99f) {
+                        if (ka.critWaitStartMs == 0L) ka.critWaitStartMs = now;
+                        if (now - ka.critWaitStartMs < 420L) return;
+                    } else {
+                        return;
+                    }
                 } else {
-                    return;
+                    ka.critWaitStartMs = 0L;
+                    if (attackScale <= 0.90f) return;
                 }
             } else {
                 ka.critWaitStartMs = 0L;
-                if (attackScale <= 0.90f) return;
+                if (attackScale < (float) ka.cooldownThreshold) return;
             }
-        } else {
-            ka.critWaitStartMs = 0L;
-            if (attackScale < (float) ka.cooldownThreshold) return;
         }
 
         if (now - ka.lastAttackTime < 45) return;
@@ -507,6 +601,7 @@ public class KillAura {
         }
 
         if (ka.mode.equals("Snap2") && !hvh) {
+            if (!ka.isPlayerAimingAt(mc, target, ka.range + 0.3)) return;
             var aimPos = centerAimPoint(eyePos, target);
             float[] desired = RotationUtility.anglesTo(eyePos, aimPos);
             float yawDiff = Math.abs(RotationUtility.normalizeYaw(yaw - desired[0]));
@@ -515,44 +610,58 @@ public class KillAura {
             if (yawDiff > maxAllowedYaw || pitchDiff > 55.0f) return;
         }
 
-        if (ka.shieldBreaker && target instanceof net.minecraft.world.entity.player.Player targetPlayer && targetPlayer.isBlocking()) {
-            int axeSlot = -1;
-            for (int i = 0; i < 9; i++) {
-                var stack = InventoryUtility.getItem(player, i);
-                if (InventoryUtility.isAxeItem(stack)) {
-                    axeSlot = i;
-                    break;
-                }
+        boolean snap2 = ka.mode.startsWith("Snap2");
+
+        if (isUsingShield(player)) {
+            if ("Pause".equals(ka.shieldMode)) {
+                return;
             }
-            if (axeSlot != -1) {
-                int currentSlot = InventoryUtility.getSelectedSlot(player);
-                NetworkUtility.sendSetCarriedItem(axeSlot);
-                boolean wasSprinting = player.isSprinting() || serverSprinting;
-                if (wasSprinting) {
-                    player.setSprinting(false);
-                    serverSprinting = false;
-                    NetworkUtility.sendPlayerCommand(net.minecraft.network.protocol.game.ServerboundPlayerCommandPacket.Action.STOP_SPRINTING);
+            if ("Unblock".equals(ka.shieldMode)) {
+                player.setSprinting(false);
+                if (mc.getGameMode() != null) {
+                    mc.getGameMode().getRaw().releaseUsingItem(player);
                 }
-                EntityUtility.attack(mc, target);
-                EntityUtility.swingHand(mc);
-                if (wasSprinting) {
-                    if (wantCrit || ka.sprintMode.equals("Legit")) {
-                        ka.sprintResetTicks = 1;
-                    } else {
-                        player.setSprinting(true);
-                        serverSprinting = true;
-                        NetworkUtility.sendPlayerCommand(net.minecraft.network.protocol.game.ServerboundPlayerCommandPacket.Action.START_SPRINTING);
-                    }
-                }
-                NetworkUtility.sendSetCarriedItem(currentSlot);
-                ka.lastAttackTime = now;
-                if (ka.mode.startsWith("Snap2")) ka.snap2Ticks = Math.max(ka.snap2Ticks, 1);
+                int autoDelay = computeAutoShieldDelay(player);
+                ka.shieldUnblockDelayTicks = autoDelay;
+                ka.shieldSuppressTicks = autoDelay + 2;
                 return;
             }
         }
+        if ("Unblock".equals(ka.shieldMode) && ka.shieldUnblockDelayTicks > 0) {
+            return;
+        }
+
+        if (breakingShield) {
+            int currentSlot = InventoryUtility.getSelectedSlot(player);
+            if (axeSlot != currentSlot) {
+                if (ka.shieldBreakReturnSlot == -1) {
+                    ka.shieldBreakReturnSlot = currentSlot;
+                }
+                InventoryUtility.selectSlot(player, axeSlot);
+            }
+            EntityUtility.attack(mc, target);
+            EntityUtility.swingHand(mc);
+            ka.lastAttackTime = now;
+            if (ka.shieldBreakReturnSlot != -1) {
+                ka.shieldBreakReturnTicks = 1;
+            }
+            if (snap2) ka.snap2Ticks = Math.max(ka.snap2Ticks, 1);
+            if ("Unblock".equals(ka.shieldMode) && mc.getOptions().keyUse.isDown() && isHoldingShield(player)) {
+                int reblockDelay = computeAutoShieldDelay(player);
+                ka.shieldSuppressTicks = reblockDelay;
+                ka.shieldReblockGraceTicks = reblockDelay + 1;
+            }
+            return;
+        }
+
+        if (snap2 && wantCrit && (player.isSprinting() || serverSprinting)) {
+            player.setSprinting(false);
+            ka.sprintResetTicks = 1;
+            return;
+        }
 
         boolean wasSprinting = player.isSprinting() || serverSprinting;
-        if (wasSprinting) {
+        if (wasSprinting && !snap2) {
             player.setSprinting(false);
             serverSprinting = false;
             NetworkUtility.sendPlayerCommand(net.minecraft.network.protocol.game.ServerboundPlayerCommandPacket.Action.STOP_SPRINTING);
@@ -562,7 +671,12 @@ public class KillAura {
         ka.lastAttackTime = now;
 
         if (wasSprinting) {
-            if (wantCrit || ka.sprintMode.equals("Legit")) {
+            if (snap2) {
+                if (wantCrit || ka.sprintMode.equals("Legit")) {
+                    player.setSprinting(false);
+                    ka.sprintResetTicks = 1;
+                }
+            } else if (wantCrit || ka.sprintMode.equals("Legit")) {
                 ka.sprintResetTicks = 1;
             } else {
                 player.setSprinting(true);
@@ -571,8 +685,14 @@ public class KillAura {
             }
         }
 
-        if (ka.mode.startsWith("Snap2")) {
+        if (snap2) {
             ka.snap2Ticks = Math.max(ka.snap2Ticks, 1);
+        }
+
+        if ("Unblock".equals(ka.shieldMode) && mc.getOptions().keyUse.isDown() && isHoldingShield(player)) {
+            int reblockDelay = computeAutoShieldDelay(player);
+            ka.shieldSuppressTicks = reblockDelay;
+            ka.shieldReblockGraceTicks = reblockDelay + 1;
         }
 
         if (ka.keepSprint) {
@@ -591,6 +711,7 @@ public class KillAura {
     }
 
     private static boolean canStartSprint(MinecraftWrapper mc) {
+        if (shouldBlockSprint()) return false;
         var p = mc.getPlayer();
         if (p == null) return false;
         return p.input.hasForwardImpulse()
@@ -604,7 +725,48 @@ public class KillAura {
 
     public static boolean shouldBlockSprint() {
         KillAura ka = Modules.get(KillAura.class);
-        return ka != null && Modules.enabled(KillAura.class) && ka.sprintResetTicks > 0;
+        if (ka == null || !Modules.enabled(KillAura.class)) return false;
+        if (ka.sprintResetTicks > 0 || ka.shieldSuppressTicks > 0
+                || ka.shieldUnblockDelayTicks > 0 || ka.shieldReblockGraceTicks > 0) {
+            return true;
+        }
+        var player = MinecraftWrapper.getWrapper().getPlayer();
+        return !"Ignore".equals(ka.shieldMode) && isUsingShield(player);
+    }
+
+    private static int computeAutoShieldDelay(net.minecraft.client.player.LocalPlayer player) {
+        return 1;
+    }
+
+    public static boolean shouldSuppressShieldUse() {
+        KillAura ka = Modules.get(KillAura.class);
+        return ka != null && Modules.enabled(KillAura.class) && ka.shieldSuppressTicks > 0;
+    }
+
+    private static boolean isUsingShield(net.minecraft.client.player.LocalPlayer player) {
+        return player != null && PlayerUtility.isUsingItem(player)
+            && InventoryUtility.isItem(player.getUseItem(), "shield");
+    }
+
+    private static boolean isHoldingShield(net.minecraft.client.player.LocalPlayer player) {
+        return player != null
+            && (InventoryUtility.isItem(player.getOffhandItem(), "shield")
+                || InventoryUtility.isItem(player.getMainHandItem(), "shield"));
+    }
+
+    private static boolean isEnemyBlocking(net.minecraft.world.entity.LivingEntity target) {
+        return target instanceof net.minecraft.world.entity.player.Player targetPlayer
+            && targetPlayer.isBlocking();
+    }
+
+    private static int findAxeSlot(net.minecraft.client.player.LocalPlayer player) {
+        if (player == null) return -1;
+        for (int i = 0; i < 9; i++) {
+            if (InventoryUtility.isAxeItem(InventoryUtility.getItem(player, i))) {
+                return i;
+            }
+        }
+        return -1;
     }
 
     private static double eyeDistanceTo(MinecraftWrapper mc, net.minecraft.world.entity.LivingEntity le) {
@@ -623,11 +785,22 @@ public class KillAura {
         if (eyeDistanceTo(mc, le) > range + aimRange + 0.3) return false;
         if (!throughWalls && !mc.getPlayer().hasLineOfSight(le)) return false;
         if (AntiBot.isBotCheck(le)) return false;
-        if (mode.equals("Snap2") && !freeLook && le != currentTarget) {
-            float angleToTarget = Math.abs(RotationUtility.normalizeYaw(RotationUtility.yawTo(mc.getPlayer().getEyePosition(), le.position().add(0, le.getBbHeight() * 0.5, 0)) - mc.getPlayer().getYRot()));
-            if (angleToTarget > fov / 2.0) return false;
+        if (mode.equals("Snap2") && !isPlayerAimingAt(mc, le, range + aimRange + 0.3)) {
+            return false;
         }
         return true;
+    }
+
+    private boolean isPlayerAimingAt(MinecraftWrapper mc, net.minecraft.world.entity.LivingEntity target, double maxRange) {
+        var player = mc.getPlayer();
+        if (player == null || target == null) return false;
+        if (InventoryUtility.getHitEntity(mc) == target) return true;
+
+        var eyePos = player.getEyePosition();
+        var lookVec = RotationUtility.getLookVector(player.getYRot(), player.getXRot());
+        var endPos = eyePos.add(lookVec.scale(maxRange));
+        var box = target.getBoundingBox().inflate(0.15);
+        return box.contains(eyePos) || box.clip(eyePos, endPos).isPresent();
     }
 
     private net.minecraft.world.entity.LivingEntity findTarget(MinecraftWrapper mc) {
@@ -657,9 +830,8 @@ public class KillAura {
 
             if (!throughWalls && !mc.getPlayer().hasLineOfSight(le)) continue;
             if (AntiBot.isBotCheck(e)) continue;
-            if (mode.equals("Snap2") && !freeLook) {
-                float angleToTarget = Math.abs(RotationUtility.normalizeYaw(RotationUtility.yawTo(mc.getPlayer().getEyePosition(), le.position().add(0, le.getBbHeight() * 0.5, 0)) - mc.getPlayer().getYRot()));
-                if (angleToTarget > fov / 2.0) continue;
+            if (mode.equals("Snap2") && !isPlayerAimingAt(mc, le, range + aimRange)) {
+                continue;
             }
 
             if (dist < closestDist) {
@@ -701,7 +873,7 @@ public class KillAura {
 
     private float[] calculateAngles(MinecraftWrapper mc, net.minecraft.world.entity.LivingEntity target) {
         if (prevYaw == 0f && prevPitch == 0f) {
-            prevYaw = RotationUtility.normalizeYaw(mc.getPlayer().getYRot());
+            prevYaw = mc.getPlayer().getYRot();
             prevPitch = mc.getPlayer().getXRot();
         }
 
@@ -757,38 +929,41 @@ public class KillAura {
             float absDiffYaw = Math.abs(diffYaw);
             float absDiffPitch = Math.abs(diffPitch);
 
-            float tYaw = Math.min(absDiffYaw / 45.0f, 1.0f);
-            float tPitch = Math.min(absDiffPitch / 35.0f, 1.0f);
+            float tYaw = Math.min(absDiffYaw / 35.0f, 1.0f);
+            float tPitch = Math.min(absDiffPitch / 28.0f, 1.0f);
 
-            double currentMaxYaw = minYawStep + (maxYawStep - minYawStep) * (tYaw * (2.0 - tYaw));
-            double currentMaxPitch = Math.max(6.0, maxPitchStep * (tPitch * (2.0 - tPitch)));
+            double yawCap = Math.min(maxYawStep, 36.0);
+            double yawMin = Math.min(minYawStep, yawCap);
+            double pitchCap = Math.min(maxPitchStep, 18.0);
 
-            if (snap2Ticks > 0 || moving) {
-                double speedBonus = Modules.enabled(Speed.class) ? 45.0 : (moving ? 30.0 : 0.0);
-                if (snap2Ticks > 0) {
-                    currentMaxYaw = Math.max(currentMaxYaw + 45.0 + speedBonus, 120.0);
-                    currentMaxPitch = Math.max(currentMaxPitch + 30.0, 75.0);
-                } else {
-                    currentMaxYaw = Math.max(currentMaxYaw + speedBonus, 95.0);
-                    currentMaxPitch = Math.max(currentMaxPitch + 15.0, 50.0);
-                }
+            double currentMaxYaw = yawMin + (yawCap - yawMin) * (tYaw * (2.0 - tYaw));
+            double currentMaxPitch = Math.max(3.5, pitchCap * (tPitch * (2.0 - tPitch)));
+
+            if (snap2Ticks > 0) {
+                currentMaxYaw = Math.min(currentMaxYaw * 1.15, 42.0);
+                currentMaxPitch = Math.min(currentMaxPitch * 1.15, 22.0);
+            }
+
+            if (absDiffYaw < 3.0f) {
+                currentMaxYaw = Math.min(currentMaxYaw, Math.max(1.2, absDiffYaw * 0.65));
+            }
+            if (absDiffPitch < 2.5f) {
+                currentMaxPitch = Math.min(currentMaxPitch, Math.max(0.8, absDiffPitch * 0.65));
             }
 
             float clampedYawDiff = Math.clamp(diffYaw, (float) -currentMaxYaw, (float) currentMaxYaw);
             float clampedPitchDiff = Math.clamp(diffPitch, (float) -currentMaxPitch, (float) currentMaxPitch);
 
-            float jitterYaw = (float) (Math.random() * 0.2 - 0.1);
-            float jitterPitch = (float) (Math.random() * 0.15 - 0.075);
+            float jitterYaw = absDiffYaw > 1.5f ? (float) ((Math.random() - 0.5) * 0.16) : 0f;
+            float jitterPitch = absDiffPitch > 1.5f ? (float) ((Math.random() - 0.5) * 0.12) : 0f;
 
             float rawYaw = prevYaw + clampedYawDiff + jitterYaw;
             float rawPitch = Math.clamp(prevPitch + clampedPitchDiff + jitterPitch, -90.0f, 90.0f);
 
-            float gcd = RotationUtility.getGCD();
-            if (gcd > 0) {
-                float dYaw = RotationUtility.normalizeYaw(rawYaw - prevYaw);
-                float dPitch = rawPitch - prevPitch;
-                dYaw = Math.round(dYaw / gcd) * gcd;
-                dPitch = Math.round(dPitch / gcd) * gcd;
+            float gcd = RotationUtility.getGCD() * 0.15f;
+            if (gcd > 0f) {
+                float dYaw = Math.round((rawYaw - prevYaw) / gcd) * gcd;
+                float dPitch = Math.round((rawPitch - prevPitch) / gcd) * gcd;
                 yaw = prevYaw + dYaw;
                 pitch = Math.clamp(prevPitch + dPitch, -90.0f, 90.0f);
             } else {
@@ -802,7 +977,7 @@ public class KillAura {
             pitch = angles[1];
         }
 
-        prevYaw = RotationUtility.normalizeYaw(yaw);
+        prevYaw = mode.startsWith("Snap2") ? yaw : RotationUtility.normalizeYaw(yaw);
         prevPitch = RotationUtility.clampPitch(pitch);
         return new float[]{prevYaw, prevPitch};
     }

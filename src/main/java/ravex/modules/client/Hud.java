@@ -15,13 +15,13 @@ public class Hud {
     @Parameter(name = "Outlines")
     public boolean outlines = true;
     @Parameter(name = "OutlineColor", color = true)
-    public int outlineColor = 0x30FFFFFF;
+    public int outlineColor = 0x1CFFFFFF;
     @Parameter(name = "AcrylicBlur")
-    public boolean acrylicBlur = true;
+    public boolean acrylicBlur = false;
 
     public static boolean isAcrylicBlurEnabled() {
         Hud hud = ravex.manager.ModuleManager.get(Hud.class);
-        return hud == null || hud.acrylicBlur;
+        return hud != null && hud.acrylicBlur;
     }
 
     public static ravex.modules.Module draggingHud = null;

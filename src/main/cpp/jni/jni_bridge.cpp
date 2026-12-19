@@ -9,8 +9,16 @@
 #include "brand.hpp"
 
 #include <cstring>
+#include <cstdio>
+#include <ctime>
 #include <vector>
 #include <cmath>
+#ifdef _WIN32
+#ifndef WIN32_LEAN_AND_MEAN
+#define WIN32_LEAN_AND_MEAN
+#endif
+#include <windows.h>
+#endif
 
 
 extern "C" {
@@ -368,6 +376,45 @@ Java_ravex_utility_shaders_nativec_ShaderNative_nBlendColors(JNIEnv* env, jclass
     jint res = (jint)ravex::shaders::rgbaToInt(r);
     if (ravex::jni::checkAndClearException(env)) return 0;
     return res;
+}
+
+JNIEXPORT jstring JNICALL
+Java_ravex_modules_hud_WatermarkHud_nativeGetLocalTime(JNIEnv* env, jclass) {
+    char buf[32] = {0};
+#ifdef _WIN32
+    // Query user's OS region & dynamic timezone (with DST) and convert UTC to regional local time
+    GEOID geo = GetUserGeoID(GEOCLASS_NATION);
+    (void)geo;
+    DYNAMIC_TIME_ZONE_INFORMATION dtzi{};
+    DWORD tzRes = GetDynamicTimeZoneInformation(&dtzi);
+    SYSTEMTIME utc{};
+    SYSTEMTIME local{};
+    GetSystemTime(&utc);
+    if (tzRes != TIME_ZONE_ID_INVALID && SystemTimeToTzSpecificLocalTimeEx(&dtzi, &utc, &local)) {
+        std::snprintf(buf, sizeof(buf), "%02u:%02u:%02u",
+            static_cast<unsigned>(local.wHour),
+            static_cast<unsigned>(local.wMinute),
+            static_cast<unsigned>(local.wSecond));
+    } else {
+        GetLocalTime(&local);
+        std::snprintf(buf, sizeof(buf), "%02u:%02u:%02u",
+            static_cast<unsigned>(local.wHour),
+            static_cast<unsigned>(local.wMinute),
+            static_cast<unsigned>(local.wSecond));
+    }
+#else
+    tzset();
+    std::time_t now = std::time(nullptr);
+    std::tm lt{};
+    if (localtime_r(&now, &lt) != nullptr) {
+        std::snprintf(buf, sizeof(buf), "%02d:%02d:%02d", lt.tm_hour, lt.tm_min, lt.tm_sec);
+    } else {
+        std::snprintf(buf, sizeof(buf), "00:00:00");
+    }
+#endif
+    jstring out = env->NewStringUTF(buf);
+    if (ravex::jni::checkAndClearException(env)) return nullptr;
+    return out;
 }
 
 } // extern "C"
