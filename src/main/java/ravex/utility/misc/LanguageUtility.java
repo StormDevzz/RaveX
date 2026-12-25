@@ -288,7 +288,6 @@ public class LanguageUtility {
         en.put("desc_SafeWalk", "Safe walk");
 
 
-        en.put("desc_ShieldFucker", "Break shields");
         en.put("desc_KillEffects", "Death effects");
         en.put("desc_AntiQuit", "No leaving");
         en.put("desc_CoordLogger", "Log position");
@@ -818,7 +817,6 @@ public class LanguageUtility {
         ru.put("desc_SafeWalk", "Безопасная ходьба");
 
 
-        ru.put("desc_ShieldFucker", "Ломать щиты");
         ru.put("desc_KillEffects", "Эффекты смерти");
         ru.put("desc_AntiQuit", "Блокировать выход");
         ru.put("desc_CoordLogger", "Лог координат");

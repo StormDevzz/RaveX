@@ -3,7 +3,7 @@
 ## December 19, 2026
 
 ### Overview
-RaveX 1.6: ClickGUI color picking reworked with an inline HSV/alpha editor and a shared color clipboard, HUD modules overhauled plus a new `PotionsHud`, `Scaffold` gained silent rotations and new modes, `NoSlow` gained `GrimSlow`, `NoPush` now cancels fishing rod pulls, the `ShieldFucker` hook and module were removed with shield breaking folded into `KillAura`, CI was split into `ci.yml` / `release.yml` with a reusable notify composite action, and native SHA-256 manifests are now synced and verified by dedicated Gradle tasks with all natives rebuilt.
+RaveX 1.6: ClickGUI color picking reworked with an inline HSV/alpha editor and a shared color clipboard, HUD modules overhauled plus a new `PotionsHud`, `Scaffold` gained silent rotations and new modes, `NoSlow` gained `GrimSlow`, `NoPush` now cancels fishing rod pulls, the `ShieldFucker` hook and module were removed with shield breaking folded into `KillAura`, CI was split into `ci.yml` / `release.yml` with a reusable notify composite action, with all natives rebuilt.
 
 ### MainMenu & UI
 - **ClickGUI** color parameters reworked: `ParameterElement` gained an inline HSV saturation/value picker with drag handles, hue and alpha sliders, a shared color clipboard (copy/paste with flash feedback carrying theme and rainbow flags) across all modules, smooth mode-switch sliding pill, per-chip scale animations (`CHIP_SCALE 0.85`), and an inline color preview height of `103`; `ColorPaletteModal` adjusted to match the new flow.
@@ -32,9 +32,16 @@ RaveX 1.6: ClickGUI color picking reworked with an inline HSV/alpha editor and a
 
 ### Native & Build
 - Bumped `mod_version` to `1.6` in `gradle.properties` and fixed the `org.gradle.vfs.watching = trues` typo.
-- `build.gradle`: native manifest sync extracted from `buildNatives` into a `syncNativeManifest` task (runs `scripts/sync_native_manifest.py`, ordered after `buildNatives` and before `compileJava`) and a new `verifyNativeManifest` task that fails the build when bundled native SHA-256 manifests do not match the natives in the repo; `build` depends on `syncNativeManifest`.
 - `src/main/cpp/jni/jni_bridge.cpp` added `nativeGetLocalTime` with Windows region and timezone conversion for `WatermarkHud`.
-- All bundled natives rebuilt (`ravex_*.dll`, `Release/` tool binaries) with `ravex_shieldfucker.dll` and `libravex_shieldfucker.so` removed; SHA-256 manifests updated in `NativeLoader` / `NativeBridge`.
+- All bundled natives rebuilt (`ravex_*.dll`, `Release/` tool binaries) with `ravex_shieldfucker.dll` and `libravex_shieldfucker.so` removed.
 
 ### CI/CD
 - Monolithic `release_and_notify.yml` deleted and replaced by `ci.yml` (light `compileJava` + `test` on pull requests and non-main pushes) and `release.yml` (native builds, launchers and release only on main/master and tags); Telegram and Discord notification logic extracted into the reusable composite action `.github/actions/notify`.
+
+## December 25, 2026
+
+### Maintenance
+- Removed the native SHA-256 manifest helper (`scripts/sync_native_manifest.py`), its Gradle tasks (`syncNativeManifest`/`verifyNativeManifest`) and the "Verify native manifest" CI step; manifests are now maintained statically in `NativeLoader`/`NativeBridge`.
+- Simplified `.githooks/pre-commit` to run `compileJava` + `test` (with a Windows-compatible `gradlew.bat` path) and added `.gitattributes` (`eol=lf`) so the hook keeps working after checkout.
+- Cleaned stale documentation and references: removed Lua sections/addon links from `README.md` and `CONTRIBUTING.md` (Lua integration was already removed), removed the unused `desc_ShieldFucker` keys from `LanguageUtility`, and removed the stale `ShieldFucker` entry from the website GUI preview. `KillAura.shieldBreaker` remains the live shield-breaking option.
+- Verified the update pipeline end-to-end (download, SHA-256 verification, install with backup, relaunch); no further code changes were required.

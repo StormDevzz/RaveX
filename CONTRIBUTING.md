@@ -31,6 +31,12 @@ Unit tests use **JUnit 5** and live in `src/test/java/` (mirroring the `ravex.*`
 
 The first run downloads JUnit from Maven Central, so it needs an internet connection; afterwards `./gradlew test --offline` works. Tests are also executed automatically as part of `./gradlew build` (via the `check` task).
 
+The repository also ships a `pre-commit` hook that runs `compileJava` and `test`. Enable it once per clone:
+
+```bash
+git config core.hooksPath .githooks
+```
+
 When adding a new utility or fixing a bug in pure logic (math, color, parsing), add a focused test next to it. Tests must not require a running Minecraft instance - keep them free of `Minecraft.getInstance()` and other client-only APIs so they run headless.
 
 To run a single test class:
@@ -52,7 +58,6 @@ src/
 
 - **Java** - Core mod logic: ClickGUI, modules, mixins, rendering
 - **C++** - Native code: optimizer, anti-AFK, shader hooks, JNI bridge
-- **Lua** - Scripting: Discord integration, custom modules, addons
 
 ## Code Style
 
@@ -82,11 +87,6 @@ src/
 - 61 native `.so` files in `src/main/resources/assets/ravex/natives/`
 - JNI bridge follows standard `JNIEnv*` patterns
 - Use modern C++20/23 where applicable
-
-### Lua
-
-- Used for scripting and addons
-- Located in relevant script directories
 
 ### Localization
 

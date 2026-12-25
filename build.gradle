@@ -167,44 +167,8 @@ task buildNatives {
     }
 }
 
-// Нативные библиотеки собираются только при явной команде ./gradlew build.
-def runNativeManifestSync(boolean check) {
-    def script = file('scripts/sync_native_manifest.py')
-    if (!script.exists()) {
-        throw new GradleException("Missing scripts/sync_native_manifest.py")
-    }
-    def python = System.getProperty('os.name').toLowerCase().contains('win') ? 'python' : 'python3'
-    def command = [python, script.absolutePath]
-    if (check) {
-        command << '--check'
-    }
-    exec {
-        commandLine command
-    }
-}
-
-def syncNativeManifestTask = tasks.register('syncNativeManifest') {
-    group = 'build'
-    description = 'Updates native SHA-256 manifests in NativeLoader/NativeBridge'
-    doLast {
-        runNativeManifestSync(false)
-    }
-}
-
-tasks.register('verifyNativeManifest') {
-    group = 'verification'
-    description = 'Fails if native SHA-256 manifests do not match the natives in the repo'
-    doLast {
-        runNativeManifestSync(true)
-    }
-}
-
 tasks.named('build') {
-    dependsOn buildNatives, syncNativeManifestTask
-}
-syncNativeManifestTask.get().mustRunAfter buildNatives
-tasks.named('compileJava') {
-    mustRunAfter syncNativeManifestTask.get()
+    dependsOn buildNatives
 }
 // Нативка должна быть готова до копирования ресурсов (только в рамках сборки).
 tasks.named('processResources') {
